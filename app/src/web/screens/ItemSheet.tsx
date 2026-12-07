@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CATEGORY_LABEL, type ItemDetail, type LookSummary } from "../../shared/domain";
+import { CATEGORY_LABEL, type ItemDetail, type LookSummary, type SlotPiece } from "../../shared/domain";
 import { ItemName, ItemThumb, LookCover, OWN_FLIP_MS, StatusMessage, itemSpec } from "../components/parts";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
@@ -37,23 +37,31 @@ function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: (
       showToast("写真を外した");
     });
 
-  // お手本として使っているコーデ。削除すると、これらのコーデから外れる
-  const modelLooks = item.looks.filter((look) => look.pieces.some((piece) => piece.item.id === item.id));
-  // このアイテムだけのコーデがあると、サーバーが名前を出して断る。確認を出さずに送り、その文をそのまま出す
-  const leavesEmpty = modelLooks.some((look) => look.pieces.every((piece) => piece.item.id === item.id));
+  // お手本として入っている枠のうち、代用のある枠は代用をお手本に繰り上げて残り、代用の無い枠はコーデから外れる
+  const isModel = (piece: SlotPiece) => piece.item.id === item.id;
+  const removedLooks = item.looks.filter((look) => look.pieces.some((piece) => isModel(piece) && piece.substitute === null));
+  const keptLooks = item.looks.filter((look) => look.pieces.some((piece) => isModel(piece) && piece.substitute !== null));
+  // 外すと 1 点も残らないコーデがあると、サーバーが名前を出して断る。確認を出さずに送り、その文をそのまま出す
+  const leavesEmpty = item.looks.some((look) => look.pieces.length > 0 && look.pieces.every((piece) => isModel(piece) && piece.substitute === null));
+  const titles = (looks: LookSummary[]) => looks.map((look) => `「${look.title}」`).join("");
 
   const remove = () => {
     if (!leavesEmpty) {
       const parts = [
-        modelLooks.length > 0 ? `${modelLooks.map((look) => `「${look.title}」`).join("")}で使っている。これらのコーデから外して削除する。` : "",
-        item.substituteSlotCount > 0 ? `${item.substituteSlotCount} 件の枠で代用に使っている。代用を外して削除する。` : "",
+        removedLooks.length > 0 ? `${titles(removedLooks)}からは外れる。` : "",
+        keptLooks.length > 0 ? `${titles(keptLooks)}は、代用をお手本にして残す。` : "",
+        item.substituteSlotCount > 0 ? `${item.substituteSlotCount} 件の枠で代用に使っている。代用を外す。` : "",
       ].join("");
-      if (!window.confirm(`${parts || "このアイテムを削除する。"}元に戻せない。よい？`)) return;
+      if (!window.confirm(`${parts ? `このアイテムを削除する。${parts}` : "このアイテムを削除する。"}元に戻せない。よい？`)) return;
     }
     void run(async () => {
-      const { removedFromLooks } = await api.deleteItem(item.id);
+      const { removedFromLooks, promotedSubstitutes } = await api.deleteItem(item.id);
       notifyDataChanged();
-      showToast(removedFromLooks > 0 ? `アイテムを削除した（${removedFromLooks} 件のコーデから外した）` : "アイテムを削除した");
+      const notes = [
+        removedFromLooks > 0 ? `${removedFromLooks} 件のコーデから外した` : "",
+        promotedSubstitutes > 0 ? `${promotedSubstitutes} 件は代用をお手本にした` : "",
+      ].filter(Boolean);
+      showToast(notes.length > 0 ? `アイテムを削除した（${notes.join("、")}）` : "アイテムを削除した");
       onClose();
     });
   };
@@ -113,7 +121,8 @@ function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: (
           削除
         </button>
       </div>
-      {modelLooks.length > 0 ? <p className="field-note">削除すると、使っているコーデからも外れる。</p> : null}
+      {removedLooks.length > 0 ? <p className="field-note">削除すると、代用の無いコーデからは外れる。</p> : null}
+      {keptLooks.length > 0 ? <p className="field-note">代用を入れてあるコーデは、削除しても代用をお手本にして残る。</p> : null}
     </>
   );
 }

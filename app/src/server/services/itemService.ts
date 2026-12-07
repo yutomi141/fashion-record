@@ -119,16 +119,19 @@ export class ItemService {
     return row.image_key;
   }
 
-  // アイテムを削除する。お手本として使っているコーデからは枠ごと外し、代用にしている枠は代用を解除する。
+  // アイテムを削除する。代用にしている枠は代用を解除する。お手本として入っている枠のうち、
+  // 代用のある枠は代用をお手本に繰り上げて残し（実際に着ている服のほうが大事なため）、代用の無い枠はコーデから外す。
   // 削除すると 1 点も残らなくなるコーデがあれば、何も変えずに拒否する。
-  // 代用の解除・枠の削除・アイテムの削除は 1 回の batch で行う。行を消せたら、アイテムが持ち主の写真も消す
-  async delete(id: string): Promise<{ clearedSubstitutes: number; removedFromLooks: number }> {
+  // 代用の解除・繰り上げ・枠の削除・アイテムの削除は 1 回の batch で行う。行を消せたら、アイテムが持ち主の写真も消す
+  async delete(id: string): Promise<{ clearedSubstitutes: number; promotedSubstitutes: number; removedFromLooks: number }> {
     const row = await this.db.prepare("SELECT image_key FROM items WHERE id = ?1").bind(id).first<{ image_key: string | null }>();
     if (!row) throw notFound("アイテム");
     await this.assertNoLookEmptied(id);
     try {
-      const [cleared, removed] = await this.db.batch([
+      const [cleared, promoted, removed] = await this.db.batch([
         this.db.prepare("UPDATE slots SET substitute_item_id = NULL WHERE substitute_item_id = ?1").bind(id),
+        // 代用と「手持ちのどれか」は同時に付かないので、繰り上げた枠の any_owned は 0 のまま
+        this.db.prepare("UPDATE slots SET item_id = substitute_item_id, substitute_item_id = NULL WHERE item_id = ?1 AND substitute_item_id IS NOT NULL").bind(id),
         // ほかのアイテムが残るコーデの枠だけを消す。確かめた後に、このアイテムだけのコーデになっていたら枠が残り、
         // 次のアイテムの削除が外部キーの違反になって batch 全体が取り消される
         this.db
@@ -140,7 +143,11 @@ export class ItemService {
         this.db.prepare("DELETE FROM items WHERE id = ?1").bind(id),
       ]);
       await this.removeUnusedImage(row.image_key);
-      return { clearedSubstitutes: cleared?.meta.changes ?? 0, removedFromLooks: removed?.meta.changes ?? 0 };
+      return {
+        clearedSubstitutes: cleared?.meta.changes ?? 0,
+        promotedSubstitutes: promoted?.meta.changes ?? 0,
+        removedFromLooks: removed?.meta.changes ?? 0,
+      };
     } catch (e) {
       if (isForeignKeyError(e)) {
         await this.assertNoLookEmptied(id);
@@ -150,13 +157,13 @@ export class ItemService {
     }
   }
 
-  // このアイテムだけでできているコーデがあれば、その名前を出して拒否する
+  // このアイテムだけでできているコーデがあれば、その名前を出して拒否する。代用を繰り上げて残る枠があれば空にはならない
   private async assertNoLookEmptied(id: string): Promise<void> {
     const { results } = await this.db
       .prepare(
         `SELECT l.title FROM looks l
          WHERE EXISTS (SELECT 1 FROM slots WHERE look_id = l.id AND item_id = ?1)
-           AND NOT EXISTS (SELECT 1 FROM slots WHERE look_id = l.id AND item_id != ?1)
+           AND NOT EXISTS (SELECT 1 FROM slots WHERE look_id = l.id AND (item_id != ?1 OR substitute_item_id IS NOT NULL))
          ORDER BY l.created_at, l.id`,
       )
       .bind(id)

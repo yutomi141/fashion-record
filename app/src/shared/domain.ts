@@ -232,8 +232,9 @@ export type ItemsResponse = { items: ItemSummary[] };
 export type ItemDetail = Item & { looks: LookSummary[]; modelSlotCount: number; substituteSlotCount: number };
 // 所有の切り替え・削除で、解除した代用の数
 export type OwnedResponse = { item: Item; clearedSubstitutes: number };
-// removedFromLooks は、お手本として入っていて外した枠の数
-export type DeleteItemResponse = { ok: true; clearedSubstitutes: number; removedFromLooks: number };
+// promotedSubstitutes は、お手本として入っていた枠のうち、代用をお手本に繰り上げて残した枠の数。
+// removedFromLooks は、お手本として入っていて（代用が無いため）外した枠の数
+export type DeleteItemResponse = { ok: true; clearedSubstitutes: number; promotedSubstitutes: number; removedFromLooks: number };
 
 // 枠を「コーデから外す」前の確認。
 // deletesItem: 外すとアイテムも一緒に削除する（所有しておらず、ほかの枠でお手本にも代用にも使われていない）

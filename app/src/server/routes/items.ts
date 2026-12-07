@@ -41,8 +41,8 @@ itemRoutes.put("/:id/owned", async (c) => {
 
 // 削除。お手本として使っているコーデからは外し、代用は解除する。1 点も残らなくなるコーデがあれば拒否する
 itemRoutes.delete("/:id", async (c) => {
-  const { clearedSubstitutes, removedFromLooks } = await new ItemService(c.env.DB, c.env.IMAGES).delete(c.req.param("id"));
-  return c.json({ ok: true, clearedSubstitutes, removedFromLooks } satisfies DeleteItemResponse);
+  const { clearedSubstitutes, promotedSubstitutes, removedFromLooks } = await new ItemService(c.env.DB, c.env.IMAGES).delete(c.req.param("id"));
+  return c.json({ ok: true, clearedSubstitutes, promotedSubstitutes, removedFromLooks } satisfies DeleteItemResponse);
 });
 
 // 写真（multipart の image）。PNG の透明の背景は保ったまま保存する。置き換えると切り抜き範囲は外れる

@@ -465,7 +465,7 @@ describe("代用と所有の規則（要件定義書 4.2・4.3）", () => {
 
     const res = await json("DELETE", `/api/items/${modelTop}`);
     expect(res.status).toBe(200);
-    expect((await res.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 0, removedFromLooks: 2 });
+    expect((await res.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 0, promotedSubstitutes: 0, removedFromLooks: 2 });
     expect((await json("GET", `/api/items/${modelTop}`)).status).toBe(404);
     expect((await look(lookA)).slots.map((s) => s.item.id)).toEqual([pants]);
     expect((await look(lookB)).slots.map((s) => s.item.id)).toEqual([shoes]);
@@ -477,7 +477,6 @@ describe("代用と所有の規則（要件定義書 4.2・4.3）", () => {
     const pants = await createItem({ category: "pants", name: "デニム" });
     const only = await createLook([modelTop], { title: "ニットだけ" });
     const both = await createLook([modelTop, pants], { title: "二点" });
-    await assign((await slotOf(only, modelTop)).id, myTop);
     const other = await createItem({ name: "別のお手本" });
     const withSub = await createLook([other], { title: "代用あり" });
     await assign((await slotOf(withSub, other)).id, myTop);
@@ -487,12 +486,37 @@ describe("代用と所有の規則（要件定義書 4.2・4.3）", () => {
     expect(await errorOf(res)).toContain("「ニットだけ」");
     expect(await count("items")).toBe(4);
     expect((await look(both)).slots).toHaveLength(2);
-    expect((await look(only)).slots[0]?.substitute?.id).toBe(myTop);
+    expect((await look(only)).slots.map((slot) => slot.item.id)).toEqual([modelTop]);
 
     // 代用にしているアイテムの削除は、ほかのアイテムが残るので通る（代用を解除する）
     const sub = await json("DELETE", `/api/items/${myTop}`);
-    expect((await sub.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 2, removedFromLooks: 0 });
+    expect((await sub.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 1, promotedSubstitutes: 0, removedFromLooks: 0 });
     expect((await look(withSub)).slots[0]?.substitute).toBeNull();
+  });
+
+  it("お手本を削除しても、代用のある枠は代用をお手本に繰り上げて残す", async () => {
+    const modelTop = await createItem({ name: "お手本のジップ" });
+    const myTop = await createItem({ name: "手持ちのジップ", owned: true });
+    const pants = await createItem({ category: "pants", name: "スラックス" });
+    const withSub = await createLook([modelTop, pants], { title: "代用あり" });
+    const onlySub = await createLook([modelTop], { title: "代用だけ" });
+    const noSub = await createLook([modelTop, pants], { title: "代用なし" });
+    await assign((await slotOf(withSub, modelTop)).id, myTop);
+    await assign((await slotOf(onlySub, modelTop)).id, myTop);
+
+    const res = await json("DELETE", `/api/items/${modelTop}`);
+    expect(res.status).toBe(200);
+    expect((await res.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 0, promotedSubstitutes: 2, removedFromLooks: 1 });
+    // 枠の位置はそのままで、代用だったアイテムがお手本になり、所有なので揃った数に入る
+    const kept = await look(withSub);
+    expect(kept.slots.map((slot) => [slot.item.id, slot.substitute])).toEqual([
+      [myTop, null],
+      [pants, null],
+    ]);
+    expect(kept).toMatchObject({ total: 2, filled: 1 });
+    // 代用だけで 1 点のコーデも、空にならないので拒否しない
+    expect(await look(onlySub)).toMatchObject({ total: 1, filled: 1 });
+    expect((await look(noSub)).slots.map((slot) => slot.item.id)).toEqual([pants]);
   });
 
   it("代用としてだけ使われているアイテムは、代用を解除して削除する", async () => {
@@ -503,7 +527,7 @@ describe("代用と所有の規則（要件定義書 4.2・4.3）", () => {
 
     const res = await json("DELETE", `/api/items/${myTop}`);
     expect(res.status).toBe(200);
-    expect((await res.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 1, removedFromLooks: 0 });
+    expect((await res.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 1, promotedSubstitutes: 0, removedFromLooks: 0 });
     expect((await json("GET", `/api/items/${myTop}`)).status).toBe(404);
     expect((await look(lookId)).slots[0]?.substitute).toBeNull();
   });
@@ -512,7 +536,7 @@ describe("代用と所有の規則（要件定義書 4.2・4.3）", () => {
     const id = await createItem();
     const res = await json("DELETE", `/api/items/${id}`);
     expect(res.status).toBe(200);
-    expect((await res.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 0, removedFromLooks: 0 });
+    expect((await res.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 0, promotedSubstitutes: 0, removedFromLooks: 0 });
     expect(await count("items")).toBe(0);
     expect((await json("DELETE", `/api/items/${id}`)).status).toBe(404);
   });
