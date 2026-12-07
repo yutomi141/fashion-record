@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
+import { GlassButton } from "./components/liquid-glass/glass-button";
+import { GlassCard } from "./components/liquid-glass/glass-card";
+import { GlassToaster, toast as glassToast } from "./components/liquid-glass/glass-toast";
 import { PhotoToInbox } from "./components/PhotoToInbox";
 import { Sheet } from "./components/Sheet";
 import { api } from "./lib/api";
-import { useDataVersion, useLoad, useRoute, useToast } from "./lib/hooks";
+import { TOAST_MS, useDataVersion, useLoad, useRoute, useToastListener } from "./lib/hooks";
 import { currentSeason } from "./lib/season";
 import { Home } from "./screens/Home";
 import { Inbox } from "./screens/Inbox";
@@ -13,6 +16,15 @@ import { LookForm } from "./screens/LookForm";
 import { Settings } from "./screens/Settings";
 
 type AddSheet = "none" | "menu" | "look" | "item" | "photo";
+
+// 下のタブのガラス。写真の色が透けて見えるよう白は薄めにし、後ろの文字がタブの名前と重ならない程度にぼかす
+const TAB_GLASS_TINT = 0.7;
+const TAB_GLASS_BLUR = 6;
+// 知らせ（トースト）の置き場所: 浮いた下のタブ（高さ 58px・下から最大 12px）の少し上。端末のホームバーの分は部品が足す
+const TOAST_OFFSET_PX = 82;
+// 下のタブのガラスは、後ろの画面の写しを持っていて、流したとき（scroll）にしか撮り直さない。
+// 画面を移ったときや読み込みが終わったときに古い写しが残らないよう、移ってからこの時刻（ms）に撮り直させる
+const TAB_GLASS_REFRESH_MS = [0, 400, 1200];
 
 // 下のタブの「＋」から開く追加のシート
 function AddMenu({ onPick }: { onPick: (next: AddSheet | "shot") => void }) {
@@ -44,7 +56,8 @@ function AddMenu({ onPick }: { onPick: (next: AddSheet | "shot") => void }) {
 export function App() {
   const route = useRoute();
   const version = useDataVersion();
-  const toast = useToast();
+  // 知らせはガラスのトーストで出す（showToast の呼び出し側はそのまま）
+  useToastListener((message) => glassToast(message, { duration: TOAST_MS }));
   const [add, setAdd] = useState<AddSheet>("none");
   // 下のタブに出す、未整理の残りの枚数
   const inbox = useLoad(() => api.inbox(), `tabs:${version}`);
@@ -53,6 +66,12 @@ export function App() {
 
   // 画面を移ったら、開いていた追加のシートを閉じる
   useEffect(() => setAdd("none"), [route]);
+
+  // 画面を移ったら・データが変わったら、下のタブのガラスに後ろを撮り直させる（ガラスの部品は scroll を合図に撮り直す）
+  useEffect(() => {
+    const timers = TAB_GLASS_REFRESH_MS.map((ms) => setTimeout(() => window.dispatchEvent(new Event("scroll")), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [route, version]);
 
   const closeAdd = () => setAdd("none");
 
@@ -66,22 +85,24 @@ export function App() {
         {route.page === "settings" ? <Settings /> : null}
       </main>
       <nav className="tabs">
-        <a href="#/" aria-current={onHome ? "page" : undefined}>
-          コーデ
-        </a>
-        <a href="#/items" aria-current={route.page === "items" ? "page" : undefined}>
-          アイテム
-        </a>
-        <button type="button" className="add" aria-label="追加" onClick={() => setAdd("menu")}>
-          ＋
-        </button>
-        <a href="#/inbox" aria-current={route.page === "inbox" ? "page" : undefined}>
-          未整理
-          {pending > 0 ? <small className="badge">{pending}</small> : null}
-        </a>
-        <a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>
-          設定
-        </a>
+        <GlassCard className="tabs-glass" tint={TAB_GLASS_TINT} blur={TAB_GLASS_BLUR}>
+          <a href="#/" aria-current={onHome ? "page" : undefined}>
+            コーデ
+          </a>
+          <a href="#/items" aria-current={route.page === "items" ? "page" : undefined}>
+            アイテム
+          </a>
+          <GlassButton material="tinted" className="add bg-[var(--indigo)] text-[var(--on-indigo)]" aria-label="追加" onClick={() => setAdd("menu")}>
+            ＋
+          </GlassButton>
+          <a href="#/inbox" aria-current={route.page === "inbox" ? "page" : undefined}>
+            未整理
+            {pending > 0 ? <small className="badge">{pending}</small> : null}
+          </a>
+          <a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>
+            設定
+          </a>
+        </GlassCard>
       </nav>
 
       <Sheet open={add !== "none"} onClose={closeAdd} label="追加">
@@ -121,9 +142,8 @@ export function App() {
         ) : null}
       </Sheet>
 
-      <div className={`toast ${toast ? "show" : ""}`} role="status" aria-live="polite">
-        {toast}
-      </div>
+      {/* 知らせが来たときに画面全体が寄る動き（gather）は止める。毎回の知らせで画面が歪むのは落ち着かないため */}
+      <GlassToaster side="bottom" align="center" gather={false} offset={TOAST_OFFSET_PX} maxVisible={2} labels={{ less: "たたむ", clear: "すべて消す" }} aria-label="知らせ" className="toast-region" />
     </>
   );
 }

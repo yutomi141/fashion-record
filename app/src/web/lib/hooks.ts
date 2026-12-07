@@ -75,28 +75,46 @@ export function useDataVersion(): number {
 
 // ── 短い知らせ（画面の下に少しのあいだ出す） ──
 const TOAST = "fukulog:toast";
-const TOAST_MS = 2200;
+export const TOAST_MS = 2200;
 
 export function showToast(message: string): void {
   window.dispatchEvent(new CustomEvent<string>(TOAST, { detail: message }));
 }
 
-export function useToast(): string {
-  const [message, setMessage] = useState("");
+// 知らせを受け取るたびに listener を呼ぶ（同じ文が続いても毎回呼ぶ）。出し方は受け取る側が決める
+export function useToastListener(listener: (message: string) => void): void {
+  const listenerRef = useRef(listener);
+  listenerRef.current = listener;
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const onToast = (event: Event) => {
-      setMessage((event as CustomEvent<string>).detail);
-      clearTimeout(timer);
-      timer = setTimeout(() => setMessage(""), TOAST_MS);
+      const message = (event as CustomEvent<string>).detail;
+      if (typeof message === "string" && message !== "") listenerRef.current(message);
     };
     window.addEventListener(TOAST, onToast);
-    return () => {
-      window.removeEventListener(TOAST, onToast);
-      clearTimeout(timer);
-    };
+    return () => window.removeEventListener(TOAST, onToast);
   }, []);
-  return message;
+}
+
+// ── 変わった瞬間の印 ──
+// value が変わったら ms のあいだ true を返す（最初の描画では返さない）。押したときの動きの切っ掛けに使う。
+// when を渡したときは、変わった先の値で when が true のときだけ印を出す
+export function useChangePulse<T>(value: T, ms: number, when: (next: T) => boolean = () => true): boolean {
+  const [on, setOn] = useState(false);
+  const prev = useRef(value);
+  const whenRef = useRef(when);
+  whenRef.current = when;
+  useEffect(() => {
+    if (Object.is(prev.current, value)) return;
+    prev.current = value;
+    if (!whenRef.current(value)) {
+      setOn(false);
+      return;
+    }
+    setOn(true);
+    const timer = setTimeout(() => setOn(false), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return on;
 }
 
 // ── 処理中の印 ──

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CATEGORIES, CATEGORY_LABEL, type Category, type ItemSummary, OWNERSHIP_FILTERS, OWNERSHIP_FILTER_LABEL, type OwnershipFilter } from "../../shared/domain";
+import { GlassTabs } from "../components/liquid-glass/glass-tabs";
 import { ItemThumb, StatusMessage } from "../components/parts";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
@@ -91,13 +92,14 @@ export function Items() {
         </button>
       </header>
       <div className="toolbar">
-        <div className="filters">
-          {OWNERSHIP_FILTERS.map((key) => (
-            <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
-              {OWNERSHIP_FILTER_LABEL[key]}
-            </button>
-          ))}
-        </div>
+        <GlassTabs
+          aria-label="所有で絞り込む"
+          size="sm"
+          highlightClassName="bg-[var(--ground)] shadow-sm"
+          value={filter}
+          onValueChange={setFilter}
+          options={OWNERSHIP_FILTERS.map((key) => ({ value: key, label: OWNERSHIP_FILTER_LABEL[key] }))}
+        />
       </div>
       <StatusMessage loading={loading && !data} error={error} onRetry={reload} />
       {data && all.length === 0 ? <p className="empty">アイテムはまだ無い。「＋ 追加」から登録する</p> : null}

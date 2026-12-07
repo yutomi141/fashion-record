@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { CATEGORY_LABEL, type ItemDetail } from "../../shared/domain";
-import { ItemName, ItemThumb, LookCover, StatusMessage, itemSpec } from "../components/parts";
+import { ItemName, ItemThumb, LookCover, OWN_FLIP_MS, StatusMessage, itemSpec } from "../components/parts";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
-import { notifyDataChanged, showToast, useBusy, useDataVersion, useLoad } from "../lib/hooks";
+import { notifyDataChanged, showToast, useBusy, useChangePulse, useDataVersion, useLoad } from "../lib/hooks";
 import { ItemForm } from "./ItemForm";
 
 function ownedMessage(owned: boolean, cleared: number): string {
@@ -13,6 +13,7 @@ function ownedMessage(owned: boolean, cleared: number): string {
 
 function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: () => void; onClose: () => void }) {
   const { busy, error, run } = useBusy();
+  const flip = useChangePulse(item.owned, OWN_FLIP_MS);
 
   const toggleOwned = () =>
     run(async () => {
@@ -68,7 +69,7 @@ function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: (
             </a>
           ) : null}
           <div>
-            <button type="button" className={`status ${item.owned ? "own" : ""}`} aria-pressed={item.owned} onClick={toggleOwned} disabled={busy}>
+            <button type="button" className={`status ${item.owned ? "own" : ""} ${flip ? "flip" : ""}`} aria-pressed={item.owned} onClick={toggleOwned} disabled={busy}>
               {item.owned ? "所有" : "気になる"}
             </button>
           </div>

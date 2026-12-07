@@ -1,12 +1,19 @@
 /*
   Tailwind はガラスの部品のためだけに入れる。初期化（preflight）は入れず、テーマとユーティリティだけを読む。
-  レイヤーの順: reset（下の要素への初期化）→ theme → utilities。レイヤーの外の規則（この下のクラス）がいちばん強い
+  レイヤーの順: reset（下の要素への初期化）→ theme → components（部品が自分で足す層）→ utilities。レイヤーの外の規則（この下のクラス）がいちばん強い
 */
-@layer reset, theme, utilities;
+@layer reset, theme, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
-/* クラスを探すのは画面のコード（src/web）だけ */
-@source "./";
+/*
+  クラスを探すのは画面のコードと、使っているガラスの部品だけ（使っていない部品のクラスまで CSS に入れない）。
+  部品を増やしたら、下の一覧にそのファイルと、それが読み込むファイルを足す
+*/
+@source "./*.tsx";
+@source "./screens";
+@source "./components/*.tsx";
+@source "./components/liquid-glass/{engine,dom-snapshot,glass-gather}.ts";
+@source "./components/liquid-glass/{glass-button,glass-card,glass-layer,glass-lens,glass-tabs,glass-toast}.tsx";
 /* 部品の dark: は、どこにも付けない .dark のクラスのときだけ効かせる（端末のダークモードに従わせない） */
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -32,6 +39,11 @@
   --font: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
   --pad: 18px;
   --nav-h: 58px;
+  /* 浮いた下のタブと画面の下の端との間。ホームバーのある端末では、ホームバーに掛からない高さにする */
+  --nav-gap: max(12px, calc(env(safe-area-inset-bottom) - 8px));
+  /* ばねのある動き（少しだけ行き過ぎて戻る）。速さはおおむね 0.2〜0.4 秒 */
+  --spring: linear(0, 0.21 6%, 0.56 13%, 0.83 21%, 0.97 29%, 1.025 37%, 1.03 45%, 1.016 56%, 1.004 69%, 0.999 82%, 1);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --photo-radius: 4px;
   /* 暗い画面は作らない。端末がダークモードでも明るい見た目のまま */
   color-scheme: light;
@@ -61,7 +73,7 @@ body {
 }
 #root { max-width: 430px; min-height: 100dvh; margin: 0 auto; overflow-x: clip; }
 .page { padding: calc(env(safe-area-inset-top) + 22px) var(--pad) 0; }
-main { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px); }
+main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 
 /* ── 季節の見出し ── */
 .season-head { padding: calc(env(safe-area-inset-top) + 20px) var(--pad) 0; }
@@ -69,18 +81,16 @@ main { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px); 
 .season-big { display: flex; align-items: flex-end; gap: 10px; }
 .season-big .kanji { font-weight: 800; font-size: 64px; line-height: 1.05; }
 .season-big .count { padding-bottom: 12px; color: var(--ink-2); font-size: 13px; }
-.season-tabs { display: flex; margin: 10px var(--pad) 0; border-bottom: 1px solid var(--rule); }
-.season-tabs button { flex: 1; padding: 10px 0 11px; font-weight: 700; font-size: 15px; color: var(--ink-3); position: relative; }
-.season-tabs button small { font-weight: 400; font-size: 11px; margin-left: 4px; }
-.season-tabs button[aria-selected="true"] { color: var(--ink); }
-.season-tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 22%; right: 22%; bottom: -1px; height: 2px; background: var(--ink); }
+/* 季節の切り替え（ガラスの部品 GlassTabs）。選択がレンズとして移る。横幅いっぱいに 4 等分する */
+.season-tabs { display: flex; margin: 12px var(--pad) 0; }
+.season-tabs [role="radio"] { flex: 1; font-size: 15px; font-weight: 700; }
+.season-tabs small { font-weight: 400; font-size: 11px; margin-left: 3px; }
 .toolbar { display: flex; align-items: center; gap: 14px; padding: 14px var(--pad) 4px; font-size: 13px; }
 .filters { display: flex; gap: 16px; }
 .filters button { color: var(--ink-3); padding: 4px 0; }
 .filters button[aria-pressed="true"] { color: var(--ink); font-weight: 700; box-shadow: 0 1.5px 0 var(--ink); }
-.view-switch { margin-left: auto; display: flex; background: var(--surface); border-radius: 99px; padding: 2px; flex: 0 0 auto; }
-.view-switch button { padding: 4px 12px; border-radius: 99px; color: var(--ink-2); font-size: 12px; }
-.view-switch button[aria-pressed="true"] { background: var(--ground); color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--rule); }
+/* 写真／アイテムの切り替え（GlassTabs）。並びの右端に置く */
+.view-switch { margin-left: auto; flex: 0 0 auto; }
 /* タグの絞り込み。「すべて／揃った／あと1点」と同じ調子で、多いときは横に流す（画面全体は横に動かない） */
 .tag-filters { display: flex; gap: 16px; overflow-x: auto; padding: 6px var(--pad) 2px; font-size: 13px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .tag-filters::-webkit-scrollbar { display: none; }
@@ -106,7 +116,8 @@ main { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px); 
 /* ── コーデ詳細 ── */
 .detail-photo { position: relative; }
 .detail-photo .look-photo { border-radius: 0; }
-.back { position: absolute; top: calc(env(safe-area-inset-top) + 12px); left: 12px; width: 38px; height: 38px; border-radius: 50%; background: var(--nav-bg); display: grid; place-items: center; font-size: 18px; line-height: 1; box-shadow: 0 0 0 1px var(--rule); }
+/* 戻るボタン（ガラスの部品 GlassButton）。写真の上に重なる。ガラスを描く前と描けない端末では、白の丸のまま */
+.back { position: absolute; top: calc(env(safe-area-inset-top) + 12px); left: 12px; width: 38px; height: 38px; padding: 0; border-radius: 50%; background: var(--nav-bg); display: grid; place-items: center; font-size: 18px; font-weight: 400; line-height: 1; color: var(--ink); box-shadow: 0 0 0 1px var(--rule); }
 .detail-body { padding: 18px var(--pad) 0; }
 .detail-title { font-weight: 800; font-size: 24px; line-height: 1.3; }
 .detail-src { margin-top: 6px; color: var(--ink-3); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
@@ -160,17 +171,22 @@ main { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px); 
 .btn:disabled { opacity: 0.55; cursor: default; }
 
 /* ── 下のタブ ── */
-nav.tabs { position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; width: 100%; max-width: 430px; z-index: 20; display: flex; align-items: center; height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--nav-bg); backdrop-filter: blur(14px); border-top: 1px solid var(--rule); }
-nav.tabs a { flex: 1; text-align: center; font-size: 13px; font-weight: 700; color: var(--ink-3); line-height: 1.3; }
+/* 内容の上に浮くガラスの帯（GlassCard）。内容は帯の下を流れ、ガラス越しに見える */
+nav.tabs { position: fixed; left: 12px; right: 12px; bottom: var(--nav-gap); max-width: calc(430px - 24px); margin: 0 auto; z-index: 20; view-transition-name: tabs; }
+/* ガラスを描く前と描けない端末では、部品が半透明の白とぼかしで代わりに見せる */
+nav.tabs .tabs-glass { position: relative; display: flex; align-items: center; height: var(--nav-h); padding: 0 6px; border-radius: 99px; }
+nav.tabs a { flex: 1; text-align: center; font-size: 13px; font-weight: 700; color: var(--ink-2); line-height: 1.3; transition: color 0.2s; }
 nav.tabs a[aria-current="page"] { color: var(--ink); }
 nav.tabs a .badge { display: block; font-size: 11px; color: var(--indigo); }
-nav.tabs .add { flex: 0 0 44px; height: 44px; border-radius: 50%; background: var(--indigo); color: var(--on-indigo); font-size: 24px; line-height: 1; display: grid; place-items: center; margin: 0 4px; }
+/* 「＋」は紺のガラスのボタン（GlassButton の tinted）。色は自分の背景色から取る */
+nav.tabs .add { flex: 0 0 46px; width: 46px; height: 46px; padding: 0; border-radius: 50%; font-size: 24px; font-weight: 400; line-height: 1; margin: 0 4px; }
 
 /* ── シートとフォーム ── */
-.scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 30; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 30; opacity: 0; pointer-events: none; transition: opacity 0.22s; }
 .scrim.open { opacity: 1; pointer-events: auto; }
-.sheet { position: fixed; left: 50%; bottom: 0; width: 100%; max-width: 430px; z-index: 31; background: var(--ground); border-radius: 14px 14px 0 0; padding: 20px var(--pad) calc(env(safe-area-inset-bottom) + 22px); transform: translate(-50%, 105%); transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1); max-height: 88dvh; overflow-y: auto; }
-.sheet.open { transform: translate(-50%, 0); }
+.sheet { position: fixed; left: 50%; bottom: 0; width: 100%; max-width: 430px; z-index: 31; background: var(--ground); border-radius: 14px 14px 0 0; padding: 20px var(--pad) calc(env(safe-area-inset-bottom) + 22px); transform: translate(-50%, 105%); transition: transform 0.22s cubic-bezier(0.4, 0, 1, 1); max-height: 88dvh; overflow-y: auto; box-shadow: 0 48px 0 var(--ground); }
+/* 出るときはばねで少し行き過ぎて戻る（下の端が浮いて見えないよう、地の色の影で下を埋めている）。閉じるときは素直に下がる */
+.sheet.open { transform: translate(-50%, 0); transition: transform 0.4s var(--spring); }
 .sheet h2 { font-size: 18px; font-weight: 800; }
 .field { display: block; margin-top: 12px; min-width: 0; }
 .field > span { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
@@ -218,9 +234,47 @@ nav.tabs .add { flex: 0 0 44px; height: 44px; border-radius: 50%; background: va
 .used a { flex: 0 0 92px; font-size: 11px; color: var(--ink-2); line-height: 1.4; }
 .used .look-photo { margin-bottom: 4px; }
 .empty.compact { padding: 28px 0; }
-.toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 14px); transform: translate(-50%, 20px); max-width: calc(100% - var(--pad) * 2); background: var(--ink); color: var(--ground); font-size: 12px; font-weight: 700; padding: 8px 14px; border-radius: 99px; opacity: 0; transition: 0.25s; z-index: 40; pointer-events: none; text-align: center; }
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* 知らせ（GlassToast）。浮いた下のタブの上に出る。幅は文に合わせて控えめにする */
+.toast-region { width: min(20rem, calc(100vw - 2rem)); font-size: 13px; color: var(--ink); }
+
+/* ── 押したときの手応え ── */
+/* iOS では main.tsx の touchstart の受け口があって :active が効く */
+.look-card .look-photo { transition: transform 0.22s var(--ease-out); }
+.look-card:active .look-photo { transform: scale(0.965); transition-duration: 0.1s; }
+.closet button .thumb { transition: transform 0.22s var(--ease-out); }
+.closet button:active .thumb { transform: scale(0.95); transition-duration: 0.1s; }
+.status { transition: background-color 0.2s, color 0.2s, transform 0.2s var(--ease-out); }
+.status:active:not(:disabled) { transform: scale(0.94); transition-duration: 0.1s; }
+/* 所有／気になるが切り替わった瞬間（.flip）: 札がばねで弾み、印の丸が膨らんで収まる */
+@keyframes own-flip { 0% { transform: scale(0.92); } 100% { transform: scale(1); } }
+@keyframes own-dot { 0% { transform: scale(0.3); } 100% { transform: scale(1); } }
+.status.flip { animation: own-flip 0.45s var(--spring); }
+.status.flip::before { animation: own-dot 0.45s var(--spring); }
+/* コーデが揃った瞬間（.celebrate）: 数字が小さく弾み、目盛りが左から順に光る。紙吹雪のような飾りは入れない */
+@keyframes own-num-pop { 0% { transform: scale(1); } 35% { transform: scale(1.14); } 100% { transform: scale(1); } }
+@keyframes meter-wave { 0% { transform: scaleY(1); } 40% { transform: scaleY(2.2); } 100% { transform: scaleY(1); } }
+.own-line.celebrate .own-num { animation: own-num-pop 0.4s var(--spring); transform-origin: left bottom; }
+.own-line.celebrate .meter i { animation: meter-wave 0.36s var(--ease-out) both; }
+.own-line.celebrate .meter i:nth-child(2) { animation-delay: 0.05s; }
+.own-line.celebrate .meter i:nth-child(3) { animation-delay: 0.1s; }
+.own-line.celebrate .meter i:nth-child(4) { animation-delay: 0.15s; }
+.own-line.celebrate .meter i:nth-child(5) { animation-delay: 0.2s; }
+.own-line.celebrate .meter i:nth-child(n + 6) { animation-delay: 0.25s; }
+.own-line.celebrate .own-text b { animation: own-num-pop 0.4s var(--spring) 0.1s; display: inline-block; }
+
+/* ── 一覧 → 詳細の移り変わり（View Transitions API。lib/coverTransition.ts） ── */
+/* 詳細の写真に、押したカードの表紙と同じ名前を付ける。ブラウザが 2 つをつないで大きくする */
+.detail-photo .look-photo { view-transition-name: look-cover; }
+::view-transition-group(look-cover) { animation-duration: 0.36s; animation-timing-function: var(--ease-out); }
+::view-transition-old(look-cover), ::view-transition-new(look-cover) { height: 100%; object-fit: cover; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.24s; }
+
+/* 「視差効果を減らす」設定では動きを止める（ガラスの部品も自分で止まる） */
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+  .look-card:active .look-photo, .closet button:active .thumb, .status:active:not(:disabled) { transform: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
 
 /* ── 設定 ── */
 .section { padding: 26px var(--pad) 0; }

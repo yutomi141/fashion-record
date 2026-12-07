@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { LOOK_FILTERS, LOOK_FILTER_LABEL, type LookFilter, type LookSummary, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
 import { tagKey } from "../../shared/tags";
+import { GlassTabs } from "../components/liquid-glass/glass-tabs";
 import { LookCover, Meter, StatusMessage } from "../components/parts";
 import { api } from "../lib/api";
+import { openLookWithCover } from "../lib/coverTransition";
 import { useDataVersion, useLoad } from "../lib/hooks";
 import { currentSeason } from "../lib/season";
 
@@ -31,8 +33,17 @@ function saveView(view: CoverView): void {
 
 function LookCard({ look, view }: { look: LookSummary; view: CoverView }) {
   const rest = look.total - look.filled;
+  const href = `#/look/${encodeURIComponent(look.id)}`;
   return (
-    <a className="look-card" href={`#/look/${encodeURIComponent(look.id)}`}>
+    <a
+      className="look-card"
+      href={href}
+      onClick={(event) => {
+        // 新しいタブで開くなどの操作は、ブラウザに任せる
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (openLookWithCover(href, event.currentTarget.querySelector<HTMLElement>(".look-photo"))) event.preventDefault();
+      }}
+    >
       <LookCover look={look} view={view}>
         {rest === 0 && look.total > 0 ? <span className="complete">揃った</span> : null}
       </LookCover>
@@ -72,23 +83,36 @@ export function Home() {
           <span className="count">{data ? `${data.counts[season]}コーデ` : ""}</span>
         </div>
       </header>
-      <div className="season-tabs" role="tablist">
-        {SEASONS.map((s) => (
-          <button
-            key={s}
-            type="button"
-            role="tab"
-            aria-selected={s === season}
-            onClick={() => {
-              setSeason(s);
-              setFilter("all");
-              setTag(null);
-            }}
-          >
-            {SEASON_LABEL[s]}
-            <small>{data?.counts[s] ?? ""}</small>
-          </button>
-        ))}
+      {/* 選んでいる季節をもう一度押しても、絞り込みを解く（切り替えの部品は同じ値では知らせないため、押したことを外で拾う） */}
+      <div
+        className="season-tabs-wrap"
+        onClick={(event) => {
+          if (!(event.target instanceof Element) || !event.target.closest('[role="radio"]')) return;
+          setFilter("all");
+          setTag(null);
+        }}
+      >
+      <GlassTabs
+        aria-label="季節"
+        size="lg"
+        className="season-tabs"
+        highlightClassName="bg-[var(--ground)] shadow-sm"
+        value={season}
+        onValueChange={(s) => {
+          setSeason(s);
+          setFilter("all");
+          setTag(null);
+        }}
+        options={SEASONS.map((s) => ({
+          value: s,
+          label: (
+            <>
+              {SEASON_LABEL[s]}
+              <small>{data?.counts[s] ?? ""}</small>
+            </>
+          ),
+        }))}
+      />
       </div>
       <div className="toolbar">
         <div className="filters">
@@ -98,21 +122,18 @@ export function Home() {
             </button>
           ))}
         </div>
-        <div className="view-switch" role="group" aria-label="表紙の表示">
-          {VIEWS.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={view === key}
-              onClick={() => {
-                setView(key);
-                saveView(key);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <GlassTabs
+          aria-label="表紙の表示"
+          size="sm"
+          className="view-switch"
+          highlightClassName="bg-[var(--ground)] shadow-sm"
+          value={view}
+          onValueChange={(key) => {
+            setView(key);
+            saveView(key);
+          }}
+          options={VIEWS.map(([key, label]) => ({ value: key, label }))}
+        />
       </div>
       {seasonTags.length > 0 ? (
         <div className="tag-filters" role="group" aria-label="タグで絞り込む">

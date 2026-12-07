@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { CATEGORY_LABEL, type LookDetail as LookDetailData, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
 import { CropEditor } from "../components/CropEditor";
-import { ItemName, ItemThumb, LookCover, Meter, StatusMessage, itemPlain, itemSpec } from "../components/parts";
+import { GlassButton } from "../components/liquid-glass/glass-button";
+import { ItemName, ItemThumb, LookCover, Meter, OWN_FLIP_MS, StatusMessage, itemPlain, itemSpec } from "../components/parts";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
-import { notifyDataChanged, showToast, today, useBusy, useDataVersion, useLoad } from "../lib/hooks";
+import { notifyDataChanged, showToast, today, useBusy, useChangePulse, useDataVersion, useLoad } from "../lib/hooks";
 import { resizeImage } from "../lib/resizeImage";
 import { ItemForm } from "./ItemForm";
 import { ItemSheet } from "./ItemSheet";
@@ -12,6 +13,8 @@ import { LookForm } from "./LookForm";
 
 // 「自分で組む」コーデの写真（このコーデが持ち主の写真）の URL の頭
 const OWN_PHOTO_PREFIX = "/img/looks/";
+// コーデが揃った瞬間の、揃い具合の表示の小さな祝いの長さ（styles.css の .own-line.celebrate と合わせる）
+const CELEBRATE_MS = 900;
 
 type SheetState = { kind: "none" } | { kind: "sub"; slot: Slot } | { kind: "addOwned"; slot: Slot } | { kind: "edit" } | { kind: "crop" };
 
@@ -34,6 +37,7 @@ function SlotRow({
   onRemove: () => void;
 }) {
   const { item, substitute } = slot;
+  const flip = useChangePulse(item.owned, OWN_FLIP_MS);
   return (
     <div className="item-row">
       <button type="button" onClick={onOpenItem} aria-label={`${itemPlain(item)}の詳細`}>
@@ -49,7 +53,7 @@ function SlotRow({
       {substitute ? (
         <span className="status own">代用</span>
       ) : (
-        <button type="button" className={`status ${item.owned ? "own" : ""}`} aria-pressed={item.owned} onClick={onToggle} disabled={busy}>
+        <button type="button" className={`status ${item.owned ? "own" : ""} ${flip ? "flip" : ""}`} aria-pressed={item.owned} onClick={onToggle} disabled={busy}>
           {item.owned ? "所有" : "気になる"}
         </button>
       )}
@@ -199,6 +203,8 @@ function LookBody({ look }: { look: LookDetailData }) {
   const closeSheet = () => setSheet({ kind: "none" });
   const rest = look.total - look.filled;
   const ownPhoto = look.imageUrl?.startsWith(OWN_PHOTO_PREFIX) ?? false;
+  // 揃っていなかったコーデが揃った瞬間だけ祝う（開いたときに揃っているコーデでは動かさない）
+  const celebrate = useChangePulse(rest === 0 && look.total > 0, CELEBRATE_MS, (complete) => complete);
 
   const toggleOwned = (slot: Slot) =>
     run(async () => {
@@ -259,9 +265,12 @@ function LookBody({ look }: { look: LookDetailData }) {
     <>
       <div className="detail-photo">
         <LookCover look={look} />
-        <a className="back" href="#/" aria-label="一覧へ戻る">
-          ←
-        </a>
+        {/* 写真の上に重なる戻るボタンはガラスにする（写真が透けて見える） */}
+        <GlassButton asChild>
+          <a className="back" href="#/" aria-label="一覧へ戻る">
+            ←
+          </a>
+        </GlassButton>
       </div>
       <div className="detail-body">
         <div className="tool-links">
@@ -307,7 +316,7 @@ function LookBody({ look }: { look: LookDetailData }) {
             ))}
           </ul>
         ) : null}
-        <div className="own-line">
+        <div className={`own-line ${celebrate ? "celebrate" : ""}`}>
           <div className="own-num">
             {look.filled}
             <span>/{look.total}</span>

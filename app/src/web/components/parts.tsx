@@ -3,6 +3,9 @@ import type { Item, LookSummary, PieceItem } from "../../shared/domain";
 import { CroppedImage } from "./CroppedImage";
 import { Flatlay } from "./Flatlay";
 
+// 所有／気になるが切り替わったときの、ばねの動きの長さ（styles.css の .status.flip と合わせる）
+export const OWN_FLIP_MS = 450;
+
 const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
 
 // 所有の目盛り。枠 1 つが 1 目
