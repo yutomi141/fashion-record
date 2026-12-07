@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-// 画面の切り替えは、アドレスの # 以降で行う（#/、#/look/<id>、#/inbox、#/settings）
-export type Route = { page: "home" } | { page: "look"; id: string } | { page: "inbox" } | { page: "settings" };
+// 画面の切り替えは、アドレスの # 以降で行う（#/、#/look/<id>、#/items、#/inbox、#/settings）
+export type Route = { page: "home" } | { page: "look"; id: string } | { page: "items" } | { page: "inbox" } | { page: "settings" };
 
 function parseHash(hash: string): Route {
   const [, page, arg] = hash.replace(/^#/, "").split("/");
   if (page === "look" && arg) return { page: "look", id: decodeURIComponent(arg) };
+  if (page === "items") return { page: "items" };
   if (page === "inbox") return { page: "inbox" };
   if (page === "settings") return { page: "settings" };
   return { page: "home" };
@@ -52,4 +53,85 @@ export function useLoad<T>(load: () => Promise<T>, key: string): Loaded<T> {
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   return { ...state, reload };
+}
+
+// ── データの変更の知らせ ──
+// どこかでコーデやアイテムを変えたら知らせ、表示中の画面が読み込み直す（useLoad の key に版を混ぜる）
+const DATA_CHANGED = "fukulog:data-changed";
+
+export function notifyDataChanged(): void {
+  window.dispatchEvent(new Event(DATA_CHANGED));
+}
+
+export function useDataVersion(): number {
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const onChange = () => setVersion((n) => n + 1);
+    window.addEventListener(DATA_CHANGED, onChange);
+    return () => window.removeEventListener(DATA_CHANGED, onChange);
+  }, []);
+  return version;
+}
+
+// ── 短い知らせ（画面の下に少しのあいだ出す） ──
+const TOAST = "fukulog:toast";
+const TOAST_MS = 2200;
+
+export function showToast(message: string): void {
+  window.dispatchEvent(new CustomEvent<string>(TOAST, { detail: message }));
+}
+
+export function useToast(): string {
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onToast = (event: Event) => {
+      setMessage((event as CustomEvent<string>).detail);
+      clearTimeout(timer);
+      timer = setTimeout(() => setMessage(""), TOAST_MS);
+    };
+    window.addEventListener(TOAST, onToast);
+    return () => {
+      window.removeEventListener(TOAST, onToast);
+      clearTimeout(timer);
+    };
+  }, []);
+  return message;
+}
+
+// ── 処理中の印 ──
+// 連打で二重に送らないよう、処理中は次の操作を受け付けない。失敗したら文を error に入れる
+export function useBusy(): {
+  busy: boolean;
+  error: string;
+  setError: (message: string) => void;
+  run: (action: () => Promise<void>, fallback?: string) => Promise<boolean>;
+} {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const busyRef = useRef(false);
+  const run = useCallback(async (action: () => Promise<void>, fallback = "うまくいかなかった。もう一度試す") => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : fallback);
+      return false;
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, []);
+  return { busy, error, setError, run };
+}
+
+// 今日の日付（端末の時刻）を YYYY-MM-DD で返す
+export function today(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }

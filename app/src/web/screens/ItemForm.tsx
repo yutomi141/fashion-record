@@ -1,0 +1,167 @@
+import { type FormEvent, useState } from "react";
+import { CATEGORIES, CATEGORY_LABEL, type Category, type Item, type ItemInput, LIMITS } from "../../shared/domain";
+import { FilePick } from "../components/parts";
+import { api, errorText } from "../lib/api";
+import { notifyDataChanged, showToast, useBusy } from "../lib/hooks";
+import { resizeImage } from "../lib/resizeImage";
+
+// アクセサリーの細目の候補（任意の文字も入れられる）
+const SUBCATEGORY_HINTS = ["ネックレス", "指輪", "ブレスレット", "ピアス", "ベルト", "帽子", "時計", "メガネ"];
+
+export type ItemFormMode = { kind: "create"; category?: Category; owned?: boolean } | { kind: "edit"; item: Item };
+
+// 入力欄の文字列を、サーバーへ送る形にする。誤りがあれば、その文を返す
+function toInput(fields: {
+  name: string;
+  category: Category;
+  subcategory: string;
+  brand: string;
+  color: string;
+  size: string;
+  price: string;
+  productUrl: string;
+}): Omit<ItemInput, "owned"> | string {
+  const name = fields.name.trim();
+  if (!name) return "名前を入れる";
+  let price: number | null = null;
+  if (fields.price.trim() !== "") {
+    price = Number(fields.price);
+    if (!Number.isInteger(price) || price < 0 || price > LIMITS.price) return "価格は 0 以上の整数で入れる";
+  }
+  const url = fields.productUrl.trim();
+  if (url && !/^https?:\/\//.test(url)) return "URL は http:// か https:// で始める";
+  return {
+    category: fields.category,
+    subcategory: fields.subcategory.trim() || null,
+    brand: fields.brand.trim() || null,
+    name,
+    color: fields.color.trim() || null,
+    size: fields.size.trim() || null,
+    price,
+    productUrl: url || null,
+  };
+}
+
+// アイテムを 1 点登録する・直すフォーム。写真は任意。透明の背景の PNG は透明のまま送る
+export function ItemForm({ mode, onDone, onCancel }: { mode: ItemFormMode; onDone: (id: string) => void; onCancel: () => void }) {
+  const editing = mode.kind === "edit" ? mode.item : null;
+  const [name, setName] = useState(editing?.name ?? "");
+  const [category, setCategory] = useState<Category>(editing?.category ?? (mode.kind === "create" ? mode.category : undefined) ?? "tops");
+  const [subcategory, setSubcategory] = useState(editing?.subcategory ?? "");
+  const [brand, setBrand] = useState(editing?.brand ?? "");
+  const [color, setColor] = useState(editing?.color ?? "");
+  const [size, setSize] = useState(editing?.size ?? "");
+  const [price, setPrice] = useState(editing?.price === null || editing?.price === undefined ? "" : String(editing.price));
+  const [productUrl, setProductUrl] = useState(editing?.productUrl ?? "");
+  const [owned, setOwned] = useState(mode.kind === "create" ? (mode.owned ?? true) : false);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const { busy, error, setError, run } = useBusy();
+  // 細目はアクセサリーで使う。ほかの種類でも、すでに入っていれば消さずに見せる
+  const showSubcategory = category === "acc" || subcategory.trim() !== "";
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const input = toInput({ name, category, subcategory, brand, color, size, price, productUrl });
+    if (typeof input === "string") return setError(input);
+    await run(async () => {
+      // 写真は先に縮小しておく（読めない画像なら、何も登録しないうちに止める）
+      const image = photo ? await resizeImage(photo, { keepTransparency: true }) : null;
+      let id: string;
+      if (editing) {
+        await api.updateItem(editing.id, input);
+        id = editing.id;
+      } else {
+        id = (await api.createItem({ ...input, owned })).id;
+      }
+      let message = editing ? "アイテムを直した" : "アイテムを登録した";
+      if (image) {
+        try {
+          await api.setItemImage(id, image.blob);
+        } catch (e) {
+          message = `${message}。写真は保存できなかった（${errorText(e, "通信に失敗した")}）`;
+        }
+      }
+      notifyDataChanged();
+      showToast(message);
+      onDone(id);
+    }, "保存できなかった");
+  }
+
+  return (
+    <form onSubmit={submit} noValidate>
+      <h2>{editing ? "アイテムを直す" : "アイテムを追加"}</h2>
+      <label className="field">
+        <span>名前（必須）</span>
+        <input type="text" value={name} maxLength={LIMITS.name} placeholder="例：バギーデニム" onChange={(e) => setName(e.target.value)} />
+      </label>
+      <div className="field-pair">
+        <label className="field">
+          <span>種類</span>
+          <select value={category} onChange={(e) => setCategory(e.target.value as Category)}>
+            {CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {CATEGORY_LABEL[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>ブランド</span>
+          <input type="text" value={brand} maxLength={LIMITS.brand} onChange={(e) => setBrand(e.target.value)} />
+        </label>
+      </div>
+      {showSubcategory ? (
+        <label className="field">
+          <span>細目（ネックレス・指輪など。任意）</span>
+          <input type="text" list="subcategory-hints" value={subcategory} maxLength={LIMITS.subcategory} onChange={(e) => setSubcategory(e.target.value)} />
+          <datalist id="subcategory-hints">
+            {SUBCATEGORY_HINTS.map((hint) => (
+              <option key={hint} value={hint} />
+            ))}
+          </datalist>
+        </label>
+      ) : null}
+      <div className="field-trio">
+        <label className="field">
+          <span>色</span>
+          <input type="text" value={color} maxLength={LIMITS.color} onChange={(e) => setColor(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>サイズ</span>
+          <input type="text" value={size} maxLength={LIMITS.size} onChange={(e) => setSize(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>価格（円）</span>
+          <input type="number" inputMode="numeric" min={0} max={LIMITS.price} value={price} onChange={(e) => setPrice(e.target.value)} />
+        </label>
+      </div>
+      <label className="field">
+        <span>商品ページの URL</span>
+        <input type="url" inputMode="url" autoCapitalize="none" value={productUrl} maxLength={LIMITS.url} onChange={(e) => setProductUrl(e.target.value)} />
+      </label>
+      <div className="field">
+        <span>{editing?.imageUrl ? "写真を変える（任意）" : "写真（任意）"}</span>
+        <FilePick label="写真を選ぶ" file={photo} onChange={setPhoto} disabled={busy} />
+        <p className="field-note">背景を切り抜いた PNG は、透明のまま保存する</p>
+      </div>
+      {editing ? null : (
+        <div className="field checks">
+          <label>
+            <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} /> 持っている
+          </label>
+        </div>
+      )}
+      <p className="error" role="alert">
+        {error}
+      </p>
+      <div className="actions">
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          やめる
+        </button>
+        <button type="submit" className="btn primary" disabled={busy}>
+          {busy ? "保存中" : editing ? "保存" : "登録"}
+        </button>
+      </div>
+    </form>
+  );
+}

@@ -1,12 +1,12 @@
 import { type ChangeEvent, useState } from "react";
-import { CATEGORY_LABEL, type Draft, INBOX_STATUS_LABEL, type InboxEntry, SEASON_LABEL, type Season } from "../../shared/domain";
+import { CATEGORY_LABEL, type Draft, INBOX_STATUS_LABEL, type InboxEntry, SEASON_LABEL } from "../../shared/domain";
 import { StatusMessage, itemSpec } from "../components/parts";
 import { api } from "../lib/api";
-import { useLoad } from "../lib/hooks";
+import { notifyDataChanged, useLoad } from "../lib/hooks";
 import { resizeImage } from "../lib/resizeImage";
+import { currentSeason } from "../lib/season";
 import { DraftForm } from "./DraftForm";
 
-const MONTH_TO_SEASON: Season[] = ["winter", "winter", "spring", "spring", "spring", "summer", "summer", "summer", "autumn", "autumn", "autumn", "winter"];
 
 function DraftCard({ draft, onConfirm, busy }: { draft: Draft; onConfirm: () => void; busy: boolean }) {
   const { payload } = draft;
@@ -60,6 +60,8 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
   const refresh = () => {
     reload();
     onChanged();
+    // 登録したコーデ・アイテムを、ほかの画面にも知らせる
+    notifyDataChanged();
   };
 
   async function onFiles(event: ChangeEvent<HTMLInputElement>) {
@@ -145,7 +147,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
         {editingEntry ? (
           <DraftForm
             key={editingEntry.id}
-            defaultSeason={MONTH_TO_SEASON[new Date().getMonth()] ?? "spring"}
+            defaultSeason={currentSeason()}
             onCancel={() => setEditing(null)}
             onSubmit={async (payload) => {
               await api.createDraft(editingEntry.id, payload);
