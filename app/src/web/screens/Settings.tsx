@@ -54,7 +54,7 @@ export function Settings() {
 
   function issue(event: FormEvent) {
     event.preventDefault();
-    if (!name.trim()) return setMessage("キーの名前を入れる（例：Muse）");
+    if (!name.trim()) return setMessage("キーの名前を入れる（例：スマホの AI）");
     void run(async () => {
       const created = await api.createKey(name.trim());
       setNewKey({ name: created.name, key: created.key });
@@ -99,7 +99,7 @@ export function Settings() {
               </div>
             ))}
             <form className="inline-form" onSubmit={issue}>
-              <input type="text" value={name} maxLength={LIMITS.name} placeholder="キーの名前（例：Muse）" aria-label="キーの名前" onChange={(e) => setName(e.target.value)} />
+              <input type="text" value={name} maxLength={LIMITS.name} placeholder="キーの名前（例：スマホの AI）" aria-label="キーの名前" onChange={(e) => setName(e.target.value)} />
               <button type="submit" className="btn small primary" disabled={busy}>
                 発行
               </button>

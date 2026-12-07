@@ -77,7 +77,12 @@ export function Home() {
   return (
     <>
       <header className="season-head">
-        <div className="book">ふくログ</div>
+        <div className="head-line">
+          <div className="book">ふくログ</div>
+          <a className="head-link" href="#/settings">
+            設定
+          </a>
+        </div>
         <div className="season-big">
           <span className="kanji">{SEASON_LABEL[season]}</span>
           <span className="count">{data ? `${data.counts[season]}コーデ` : ""}</span>

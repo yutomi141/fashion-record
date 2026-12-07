@@ -84,6 +84,7 @@ export function App() {
         {route.page === "inbox" ? <Inbox onChanged={inbox.reload} /> : null}
         {route.page === "settings" ? <Settings /> : null}
       </main>
+      {/* 設定はめったに開かないのでタブに置かず、コーデの一覧の右上から開く。「＋」は親指で押しやすい右端に置く */}
       <nav className="tabs">
         <GlassCard className="tabs-glass" tint={TAB_GLASS_TINT} blur={TAB_GLASS_BLUR}>
           <a href="#/" aria-current={onHome ? "page" : undefined}>
@@ -92,16 +93,13 @@ export function App() {
           <a href="#/items" aria-current={route.page === "items" ? "page" : undefined}>
             アイテム
           </a>
-          <GlassButton material="tinted" className="add bg-[var(--indigo)] text-[var(--on-indigo)]" aria-label="追加" onClick={() => setAdd("menu")}>
-            ＋
-          </GlassButton>
           <a href="#/inbox" aria-current={route.page === "inbox" ? "page" : undefined}>
             未整理
             {pending > 0 ? <small className="badge">{pending}</small> : null}
           </a>
-          <a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>
-            設定
-          </a>
+          <GlassButton material="tinted" className="add bg-[var(--indigo)] text-[var(--on-indigo)]" aria-label="追加" onClick={() => setAdd("menu")}>
+            ＋
+          </GlassButton>
         </GlassCard>
       </nav>
 

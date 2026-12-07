@@ -79,6 +79,9 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 /* ── 季節の見出し ── */
 .season-head { padding: calc(env(safe-area-inset-top) + 20px) var(--pad) 0; }
 .season-head .book { font-size: 12px; color: var(--ink-3); }
+/* 設定への入口。めったに使わないので目立たせず、押せる広さだけ取る */
+.head-line { display: flex; align-items: center; justify-content: space-between; }
+.head-link { font-size: 12px; color: var(--ink-3); padding: 8px 0 8px 16px; margin: -8px 0; }
 .season-big { display: flex; align-items: flex-end; gap: 10px; }
 .season-big .kanji { font-weight: 800; font-size: 64px; line-height: 1.05; }
 .season-big .count { padding-bottom: 12px; color: var(--ink-2); font-size: 13px; }
@@ -183,7 +186,7 @@ nav.tabs a { flex: 1; text-align: center; font-size: 13px; font-weight: 700; col
 nav.tabs a[aria-current="page"] { color: var(--ink); }
 nav.tabs a .badge { display: block; font-size: 11px; color: var(--indigo); }
 /* 「＋」は紺のガラスのボタン（GlassButton の tinted）。色は自分の背景色から取る */
-nav.tabs .add { flex: 0 0 46px; width: 46px; height: 46px; padding: 0; border-radius: 50%; font-size: 24px; font-weight: 400; line-height: 1; margin: 0 4px; }
+nav.tabs .add { flex: 0 0 46px; width: 46px; height: 46px; padding: 0; border-radius: 50%; font-size: 24px; font-weight: 400; line-height: 1; margin: 0 2px 0 4px; }
 
 /* ── シートとフォーム ── */
 .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 30; opacity: 0; pointer-events: none; transition: opacity 0.22s; }
