@@ -146,6 +146,9 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 .look-card { display: block; }
 .look-photo { aspect-ratio: 4 / 5; border-radius: var(--photo-radius); overflow: hidden; background: var(--surface); position: relative; }
 .look-photo > .cropped { position: absolute; inset: 0; }
+/* 表紙（CoverImage）の外枠。画面に近づいたかを見るための箱 */
+.cover-frame { position: absolute; inset: 0; }
+.cover-frame > .cropped { position: absolute; inset: 0; }
 .look-photo .complete { position: absolute; left: 0; bottom: 0; background: var(--indigo); color: var(--on-indigo); font-weight: 700; font-size: 11px; padding: 3px 9px; border-top-right-radius: var(--photo-radius); }
 .no-image { display: grid; place-items: center; width: 100%; height: 100%; color: var(--ink-3); font-size: 11px; background: var(--surface); }
 .look-title { font-weight: 700; font-size: 14px; line-height: 1.4; padding-top: 8px; }

@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { FULL_RECT, type Rect } from "../../shared/domain";
+import { applyTrim, findTrim } from "../lib/coverTrim";
 
 // 範囲が画像全体とみなせる差
 const FULL_EPSILON = 0.0005;
@@ -79,54 +80,128 @@ export function CroppedImage({
 const COVER_ASPECT = 4 / 5;
 // 範囲の縦横比が枠とこの割合以内の差なら、ぼかしの地を敷かずに枠を埋める（はみ出してもわずか）
 const COVER_ASPECT_TOLERANCE = 0.04;
+// 帯を探すために縮めて描く絵の、長い方の辺（px）
+const TRIM_SAMPLE_SIDE = 160;
+// 画面に入るこの距離（px）手前から読み込みを始める
+const PRELOAD_MARGIN = "300px";
 
-// コーデの表紙（4:5 の枠）。範囲の全体が見えるよう枠に収め（contain）、余りは同じ範囲をぼかして敷く。
-// 範囲の縦横比が枠に近ければ、今までどおり枠を埋める（cover）。
-// 縦横比を決めるのに元の画像の大きさが要る。範囲があれば先に測り、範囲が無ければ表示した画像の読み込みで知る（遅延読み込みのまま）
+type CoverLayout = { size: Size; rect: Rect | null };
+// 表紙の並べ方（画像と範囲ごと）。同じ表紙を何度も測らないよう覚えておく
+const layoutCache = new Map<string, CoverLayout>();
+const layoutKey = (src: string, rect: Rect) => `${src}|${rect.x},${rect.y},${rect.w},${rect.h}`;
+
+// 範囲を縮めた絵に描き、端の黒や白の帯（スクショに入ったアプリの画面）を外した範囲を返す。
+// 絵を読めない（別の場所の画像など）ときは、範囲をそのまま使う
+function trimmedRect(image: HTMLImageElement, rect: Rect): Rect {
+  const sourceWidth = rect.w * image.naturalWidth;
+  const sourceHeight = rect.h * image.naturalHeight;
+  if (sourceWidth <= 0 || sourceHeight <= 0) return rect;
+  const scale = Math.min(1, TRIM_SAMPLE_SIDE / Math.max(sourceWidth, sourceHeight));
+  const width = Math.max(1, Math.round(sourceWidth * scale));
+  const height = Math.max(1, Math.round(sourceHeight * scale));
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return rect;
+    context.drawImage(image, rect.x * image.naturalWidth, rect.y * image.naturalHeight, sourceWidth, sourceHeight, 0, 0, width, height);
+    const trim = findTrim(context.getImageData(0, 0, width, height).data, width, height);
+    return applyTrim(rect, trim);
+  } catch {
+    return rect;
+  }
+}
+
+// 表紙の並べ方を、画面に近づいてから求める。求めるまでは null、読み込めなければ "error"
+function useCoverLayout(src: string, rect: Rect, frame: RefObject<HTMLDivElement | null>): CoverLayout | null | "error" {
+  const key = layoutKey(src, rect);
+  const [result, setResult] = useState<{ key: string; layout: CoverLayout | "error" } | null>(null);
+  const cached = layoutCache.get(key);
+
+  useEffect(() => {
+    if (layoutCache.has(key)) return;
+    const element = frame.current;
+    let stale = false;
+    let started = false;
+    const measure = () => {
+      if (started) return;
+      started = true;
+      const image = new Image();
+      image.onload = () => {
+        if (image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+          if (!stale) setResult({ key, layout: "error" });
+          return;
+        }
+        const size = { width: image.naturalWidth, height: image.naturalHeight };
+        sizeCache.set(src, size);
+        const trimmed = trimmedRect(image, rect);
+        const layout = { size, rect: isFull(trimmed) ? null : trimmed };
+        layoutCache.set(key, layout);
+        if (!stale) setResult({ key, layout });
+      };
+      image.onerror = () => {
+        if (!stale) setResult({ key, layout: "error" });
+      };
+      image.src = src;
+    };
+    // 画面の外の表紙は、近づくまで読み込まない（一覧の遅延読み込みを保つ）
+    if (!element || typeof IntersectionObserver === "undefined") {
+      measure();
+      return () => {
+        stale = true;
+      };
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          measure();
+        }
+      },
+      { rootMargin: PRELOAD_MARGIN },
+    );
+    observer.observe(element);
+    return () => {
+      stale = true;
+      observer.disconnect();
+    };
+    // rect は key に含まれるので、key の変化だけを見る
+  }, [key, src, frame]);
+
+  if (cached) return cached;
+  return result?.key === key ? result.layout : null;
+}
+
+// コーデの表紙（4:5 の枠）。範囲から端の黒や白の帯を外し、残りの全体が見えるよう枠に収め（contain）、
+// 余りは同じ範囲をぼかして敷く。残りの縦横比が枠に近ければ、枠を埋める（cover）
 export function CoverImage({ src, crop, alt }: { src: string; crop: Rect | null; alt: string }) {
-  const rect = crop !== null && !isFull(crop) ? crop : null;
-  const probed = useNaturalSize(src, rect !== null);
-  // 範囲が無いときに、表示した画像から測った大きさ（src ごと）
-  const [loaded, setLoaded] = useState<{ src: string; size: Size } | null>(null);
-  const size: Size | null | "error" = rect ? probed : (sizeCache.get(src) ?? (loaded?.src === src ? loaded.size : null));
+  const frame = useRef<HTMLDivElement | null>(null);
+  const layout = useCoverLayout(src, crop ?? FULL_RECT, frame);
 
-  if (size === "error") return <div className="cropped cover no-image">画像を読み込めない</div>;
-  const area = rect ?? FULL_RECT;
-  const aspect = size && size.height > 0 && area.h > 0 ? (area.w * size.width) / (area.h * size.height) : null;
-  const fills = aspect !== null && Math.abs(aspect / COVER_ASPECT - 1) <= COVER_ASPECT_TOLERANCE;
-
-  if (rect) {
-    // 範囲を当てるには大きさが要る。測るまでは空の枠
-    if (size === null) return <div className="cropped cover" role="img" aria-label={alt} />;
-    if (fills) return <CroppedImage src={src} crop={rect} fit="cover" alt={alt} />;
-    return (
+  let content: ReactNode;
+  if (layout === "error") {
+    content = <div className="cropped cover no-image">画像を読み込めない</div>;
+  } else if (layout === null) {
+    // 測るまでは空の枠
+    content = <div className="cropped cover" role="img" aria-label={alt} />;
+  } else {
+    const area = layout.rect ?? FULL_RECT;
+    const aspect = (area.w * layout.size.width) / (area.h * layout.size.height);
+    const fills = Number.isFinite(aspect) && Math.abs(aspect / COVER_ASPECT - 1) <= COVER_ASPECT_TOLERANCE;
+    content = fills ? (
+      <CroppedImage src={src} crop={layout.rect} fit="cover" alt={alt} />
+    ) : (
       <>
-        <CoverBackdrop src={src} crop={rect} />
-        <CroppedImage src={src} crop={rect} fit="contain" alt={alt} />
+        <CoverBackdrop src={src} crop={layout.rect} />
+        <CroppedImage src={src} crop={layout.rect} fit="contain" alt={alt} />
       </>
     );
   }
-
-  // 範囲が無い（画像の全体）。読み込むまでは収めて出し、大きさが分かったら地を敷くか、枠を埋めるかを決める
-  const remember = (img: HTMLImageElement) => {
-    if (img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
-    const measured = { width: img.naturalWidth, height: img.naturalHeight };
-    sizeCache.set(src, measured);
-    setLoaded({ src, size: measured });
-  };
   return (
-    <>
-      {size !== null && !fills ? <CoverBackdrop key="backdrop" src={src} crop={null} /> : null}
-      <img
-        key="photo"
-        className={`cropped ${fills ? "cover" : "contain"}`}
-        src={src}
-        alt={alt}
-        loading="lazy"
-        draggable={false}
-        onLoad={(event) => remember(event.currentTarget)}
-      />
-    </>
+    <div className="cover-frame" ref={frame}>
+      {content}
+    </div>
   );
 }
 
