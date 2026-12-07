@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // デプロイ先のアカウントの ID。別のアカウントへデプロイされないよう、ここで固定する。
-  // デプロイのときは、リポジトリの外に置いた API トークンを環境変数で読み込む（docs/実装手順.md）
+  // デプロイのときは、リポジトリの外に置いた API トークンを環境変数で読み込む（app/README.md）
   "account_id": "c47c4fcefeef6b2949ac458e17d3bb12",
   "name": "fukulog",
   // 公開するアドレスは https://fukulog.fukulab.workers.dev の 1 つだけにする。

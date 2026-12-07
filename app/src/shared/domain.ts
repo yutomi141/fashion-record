@@ -73,7 +73,7 @@ export type NewItemInput = {
 // 登録案の中のアイテム。登録済みのアイテムを指すか、新しいアイテムの内容を持つ
 export type DraftItem = { existingItemId: string } | NewItemInput;
 
-// 登録案の種類（要件定義書 4.5・4.6）
+// 登録案の種類
 // - look: コーデ 1 件と、その構成アイテム（種類を持たない保存済みの登録案も、これとして扱う）
 // - items: アイテムだけ。新しいアイテムの配列だけを持ち、確定してもコーデは作らない
 export const DRAFT_KINDS = ["look", "items"] as const;
@@ -130,7 +130,7 @@ export type Item = {
   owned: boolean;
 };
 
-// 「服を並べた絵」（要件定義書 4.8）を組み立てるのに使う、アイテムの一部の項目
+// 「服を並べた絵」を組み立てるのに使う、アイテムの一部の項目
 export type PieceItem = Pick<Item, "id" | "category" | "name" | "imageUrl" | "crop" | "owned">;
 // 枠 1 つ分の絵の材料。代用があれば代用の画像を使う（「手持ちのどれか」の枠は、お手本の画像のまま）
 export type SlotPiece = { item: PieceItem; substitute: PieceItem | null };

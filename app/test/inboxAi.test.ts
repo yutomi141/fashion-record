@@ -6,7 +6,7 @@ import { type Fetcher, ProductImageImporter } from "../src/server/services/produ
 import { SHARED_URL_TTL_SECONDS, signSharedImage } from "../src/server/services/sharedImageUrl";
 import type { LookDraftPayload, InboxEntry, ItemDetail, ItemsResponse, LookDetail } from "../src/shared/domain";
 
-// 第 5 段の確認項目（docs/実装手順.md）を 1 つずつ確かめる
+// 未整理と AI 向けのツールの動きを 1 つずつ確かめる
 const BASE = "http://localhost";
 const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
@@ -83,7 +83,7 @@ async function confirmFirstDraft(inboxId: string, payload: LookDraftPayload): Pr
   return ((await res.json()) as { lookId: string }).lookId;
 }
 
-describe("同じアイテムの判定（要件定義書 4.6）", () => {
+describe("同じアイテムの判定", () => {
   it("サイズだけが違う同じ商品は 1 つのアイテムになる（大文字小文字・前後の空白・全角半角は同じとみなす）", async () => {
     await confirmFirstDraft(await uploadInbox(), look());
     const second = await confirmFirstDraft(
@@ -337,7 +337,7 @@ describe("save_drafts", () => {
   });
 });
 
-describe("get_inbox_image と短時間 URL（要件定義書 7.3）", () => {
+describe("get_inbox_image と短時間 URL", () => {
   it("画像（image content）・短時間 URL・更新番号・幅と高さを返し、URL から画像を取得できる", async () => {
     const key = await apiKey();
     const inboxId = await uploadInbox();

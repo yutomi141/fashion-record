@@ -108,7 +108,7 @@ const isBlank = (row: Row) =>
 // 種類ごとの、空の登録案のアイテムの並び
 const defaultRows = (kind: DraftKind): Row[] => (kind === "items" ? [newRow(blankFields("tops"))] : [newRow(blankFields("tops")), newRow(blankFields("pants"))]);
 
-// 同じアイテムの判定（要件定義書 4.6）の、入力中の行への表示
+// 同じアイテムの判定の、入力中の行への表示
 // onPick が無い場合（アイテムだけの登録案）は、登録済みのアイテムを選ぶ候補を出さない
 function MatchHint({ fields, items, onPick }: { fields: NewFields; items: KnownItem[]; onPick?: (item: KnownItem) => void }) {
   if (!fields.name.trim() && !fields.brand.trim()) return null;

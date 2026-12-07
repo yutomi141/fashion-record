@@ -2,7 +2,7 @@ import { type ChangeEvent, useState } from "react";
 import { notifyDataChanged } from "../lib/hooks";
 import { uploadToInbox } from "../lib/inboxUpload";
 
-// 「写真を入れて AI に読み取らせる」入口（要件定義書 4.5）。
+// 「写真を入れて AI に読み取らせる」入口。
 // 服や商品ページの写真を未整理に入れ、次に AI へ何を頼むかを示す。登録案は AI が作り、確定は未整理の画面で行う
 export function PhotoToInbox() {
   const [progress, setProgress] = useState("");

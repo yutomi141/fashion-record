@@ -1,7 +1,7 @@
 import { IMAGE_PREFIX, LIMITS } from "../../shared/domain";
 import { AppError, notFound } from "../errors";
 
-// 商品画像の取り込み（要件定義書 4.7）。商品ページか画像の URL から画像を取得し、R2 の items/<uuid> に保存する。
+// 商品画像の取り込み。商品ページか画像の URL から画像を取得し、R2 の items/<uuid> に保存する。
 // サーバーが外へ取りに行く処理なので、取得先を厳しく限る:
 // - https だけ。ポートは既定（443）だけ。ユーザー情報を含む URL は拒否
 // - ホスト名が IP アドレスの直書き・localhost・内部向けの名前（.local、.internal など）・ドットの無い名前は拒否

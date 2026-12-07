@@ -5,7 +5,7 @@ import { AppError } from "../errors";
 import { TOOLS, type Tool, type ToolContext, ToolOutput } from "./tools";
 
 // /mcp の本体。Streamable HTTP で、セッションに状態を持たない。
-// 呼び出しごとに新しいサーバーを作るので、AI が毎回つなぎ直しても同じように動く（要件定義書 7.2）
+// 呼び出しごとに新しいサーバーを作るので、AI が毎回つなぎ直しても同じように動く
 
 const SERVER_INFO = { name: "fukulog", version: "0.1.0" };
 export const TOOLS_PAGE_SIZE = 50;

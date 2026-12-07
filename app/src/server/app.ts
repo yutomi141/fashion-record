@@ -141,7 +141,7 @@ app.get("/img/:kind/:id", async (c) => {
   });
 });
 
-// 未整理の画像の短時間 URL（要件定義書 7.3）。本人確認（ownerGuard）の外に置き、署名を鍵の代わりにする。
+// 未整理の画像の短時間 URL。本人確認（ownerGuard）の外に置き、署名を鍵の代わりにする。
 // 期限切れ・署名の不一致・対象の違いは 403
 app.get(`${SHARED_IMAGE_PATH}/:id`, async (c) => {
   const id = c.req.param("id");

@@ -9,7 +9,7 @@ import { OWNER_ID } from "./access";
 import { mcpHandler } from "./mcp/handler";
 import { ApiKeyService } from "./services/apiKeyService";
 
-// AI 向けの認証（要件定義書 7.2）。
+// AI 向けの認証。
 // - OAuth 2.0（認可コード、PKCE の S256、動的クライアント登録）は Claude が使う
 // - API キー（Bearer）は Muse が使う
 // どちらも /mcp に届く前に、ここで検証する

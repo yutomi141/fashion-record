@@ -7,7 +7,7 @@ import { callTool, listToolsPage } from "../src/server/mcp/handler";
 import type { Tool } from "../src/server/mcp/tools";
 import type { ConnectionsResponse } from "../src/shared/domain";
 
-// 要件定義書 7.2 の接続条件を、1 つずつ確かめる
+// AI 向けの接続の条件を、1 つずつ確かめる
 const BASE = "http://localhost";
 const RESOURCE = `${BASE}/mcp`;
 const MUSE_CALLBACK = "https://agent.meta.ai/api/hatch/oauth/callback";

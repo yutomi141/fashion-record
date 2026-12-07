@@ -18,7 +18,7 @@ import { AppError } from "../errors";
 import { firstIssue } from "../validation";
 import { ImageStore } from "./imageStore";
 
-// 書き出しと復元（要件定義書 6）。
+// 書き出しと復元。
 // - 書き出し: 各テーブルの行と、行が指す画像の一覧を返す。画像そのものは画面が /img/* から 1 枚ずつ取る
 // - 復元: 画面が画像を 1 枚ずつ送り（putImage）、最後に行を送る（restore）。
 //   行の入れ替えは D1 の batch 1 回（1 つのトランザクション）で行い、途中で失敗したら何も変わらない。

@@ -11,7 +11,7 @@ type SlotInfo = { item_id: string; image_key: string | null; slot_count: number;
 const itemUnusedElsewhere = (item: string, slot: string) => `items.owned = 0 AND NOT EXISTS (
   SELECT 1 FROM slots o WHERE (o.item_id = ${item} OR o.substitute_item_id = ${item}) AND o.id != ${slot})`;
 
-// 枠を「コーデから外す」（要件定義書 4.2）。
+// 枠を「コーデから外す」。
 // 外すと枠が消える（代用の割り当ても一緒に消える。代用にしていたアイテムは残す）。
 // お手本のアイテムが、所有しておらず、ほかで使われていなければ、アイテムも一緒に削除する
 export class SlotService {

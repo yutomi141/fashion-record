@@ -166,7 +166,7 @@ function itemsDraftKeys(issue: { code?: string; keys?: string[] }): string | und
   return `アイテムだけの登録案は items だけを持つ（名前・季節・タグ・切り抜き範囲は入れない）: ${(issue.keys ?? []).join(", ")}`;
 }
 
-// アイテムだけの登録案（要件定義書 4.5・4.7）。知らない項目は黙って捨てずに拒否する（所有を渡されても通さない）
+// アイテムだけの登録案。知らない項目は黙って捨てずに拒否する（所有を渡されても通さない）
 export const itemsDraftPayloadSchema = z.strictObject(
   {
     kind: z.literal("items", { error: "アイテムだけの登録案の kind は items にする" }).default("items").describe("登録案の種類。アイテムだけは items（省いてよい）"),

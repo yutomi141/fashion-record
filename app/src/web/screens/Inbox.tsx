@@ -176,7 +176,7 @@ function ItemsDraftRow({
 }
 
 function ItemsDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard, onConfirm, payload }: DraftViewProps & { payload: ItemsDraftPayload }) {
-  // アイテムごとの所有。初期値は気になる（要件定義書 4.6）。登録案が直されて点数が変わったら、選び直す
+  // アイテムごとの所有。初期値は気になる。登録案が直されて点数が変わったら、選び直す
   const [owned, setOwned] = useState<boolean[]>(() => payload.items.map(() => false));
   const current = payload.items.map((_, index) => (owned.length === payload.items.length ? owned[index] === true : false));
   if (draft.status === "confirmed") {

@@ -2,7 +2,7 @@ import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { ConfirmDraftResponse, InboxEntry, ItemsDraftPayload, LookDraftPayload, NewItemInput } from "../src/shared/domain";
 
-// 第 5 段の追加: 写真からアイテムだけを登録する（docs/実装手順.md）
+// 写真からアイテムだけを登録する
 const BASE = "http://localhost";
 const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
 

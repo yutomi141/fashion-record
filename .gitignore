@@ -5,7 +5,10 @@ dist/
 .dev.vars
 *.local
 
-# 試作の画像（インスタのスクショなど他人の写真）。手元だけに置き、リポジトリには入れない
-prototype/img/
-# 見た目を比べるための一時ファイル
+# 手元だけに置くもの（公開しない）
+docs/
+prototype/
+design/
+.claude/
+app/scripts/
 season-art-preview.jpg

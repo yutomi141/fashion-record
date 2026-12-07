@@ -20,7 +20,7 @@ import { type Fetcher, ProductImageImporter } from "../services/productImageImpo
 import { buildSharedImageUrl, usableSecret } from "../services/sharedImageUrl";
 import { itemsDraftPayloadSchema, lookDraftPayloadSchema, parseTagQuery, parseWith } from "../validation";
 
-// AI に公開するツール（要件定義書 4.7 の 6 つ）。
+// AI に公開するツール。
 // 削除・所有の変更・登録案の確定は公開しない。
 // 引数は zod で検証し、誤りは日本語の文で isError として返す（handler.ts の callTool）
 
@@ -227,7 +227,7 @@ const getInboxImage = defineTool({
   },
 });
 
-// コーデか、アイテムだけかの判断の基準（save_drafts の説明と各項目の説明で共通。要件定義書 4.5）
+// コーデか、アイテムだけかの判断の基準（save_drafts の説明と各項目の説明で共通）
 const DRAFT_KIND_RULE =
   "コーデか、アイテムだけかは画像を見て決める。人が着ている組み合わせの写真（インスタのコーデの投稿など）はコーデ（looks）にする。" +
   "服や商品が単体で写っている写真（買った服を撮った写真、商品ページや購入履歴のスクショ）はアイテムだけ（itemDrafts）にする。" +

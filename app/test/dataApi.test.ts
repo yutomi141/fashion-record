@@ -354,7 +354,7 @@ describe("アイテムの API", () => {
   });
 });
 
-describe("代用と所有の規則（要件定義書 4.2・4.3）", () => {
+describe("代用と所有の規則", () => {
   it("代用に選べるのは、所有している・お手本と同じ種類の・お手本そのものではないアイテムだけ", async () => {
     const modelTop = await createItem({ name: "お手本のニット" });
     const wantedTop = await createItem({ name: "気になるニット" });
@@ -554,7 +554,7 @@ describe("代用と所有の規則（要件定義書 4.2・4.3）", () => {
   });
 });
 
-describe("手持ちのどれか（要件定義書 4.2）", () => {
+describe("手持ちのどれか", () => {
   const anyOwned = (slotId: string) => json("PUT", `/api/slots/${slotId}/any-owned`);
 
   it("代用のアイテムを決めずに揃った数に入れられ、外すと元に戻る", async () => {
@@ -616,7 +616,7 @@ describe("手持ちのどれか（要件定義書 4.2）", () => {
   });
 });
 
-describe("コーデから外す（要件定義書 4.2）", () => {
+describe("コーデから外す", () => {
   const preview = (slotId: string) => getJson<SlotRemovalPreview>(`/api/slots/${slotId}/removal`);
   const removeSlot = (slotId: string) => json("DELETE", `/api/slots/${slotId}`);
   const removedItem = async (res: Response) => {
@@ -784,7 +784,7 @@ describe("代用の解除を伴う操作は、途中で失敗したら何も変�
   });
 });
 
-describe("作ったあとのコーデにアイテムを足す（要件定義書 4.2）", () => {
+describe("作ったあとのコーデにアイテムを足す", () => {
   const add = (lookId: string, itemId: string) => json("POST", `/api/looks/${lookId}/slots`, { itemId });
 
   it("種類の順の位置に差し込み、同じ種類があればその後ろに置く", async () => {
