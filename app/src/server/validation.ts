@@ -148,23 +148,18 @@ export const lookDraftPayloadSchema = z.object({
 const OWNED_NOT_ALLOWED = "所有かどうかは登録案に入れられない。確定の前に本人がアプリで選ぶ（owned を外す）";
 const EXISTING_NOT_ALLOWED = "アイテムだけの登録案には、登録済みのアイテム（existingItemId）は入れられない。新しいアイテムの内容だけを入れる";
 
-// アイテムだけの登録案の、知らない項目の誤り
+// アイテムだけの登録案の、知らない項目の誤り。所有と登録済みのアイテムは、理由が分かる文で拒否する
 function itemsDraftItemKeys(issue: { code?: string; keys?: string[] }): string | undefined {
   if (issue.code !== "unrecognized_keys") return undefined;
-  return `アイテムに知らない項目がある: ${(issue.keys ?? []).join(", ")}`;
+  const keys = issue.keys ?? [];
+  if (keys.includes("owned")) return OWNED_NOT_ALLOWED;
+  if (keys.includes("existingItemId")) return EXISTING_NOT_ALLOWED;
+  return `アイテムに知らない項目がある: ${keys.join(", ")}`;
 }
 
-// アイテムだけの登録案のアイテム。所有と登録済みのアイテムは、ほかの項目の誤りより先に、理由が分かる文で拒否する
-const itemsDraftItemSchema = z.strictObject(
-  {
-    owned: z.never({ error: OWNED_NOT_ALLOWED }).optional().describe("渡せない（所有かどうかは、確定の前に本人が選ぶ）"),
-    existingItemId: z.never({ error: EXISTING_NOT_ALLOWED }).optional().describe("渡せない（アイテムだけの登録案は、新しいアイテムの内容だけを持つ）"),
-    ...newItemShape,
-  },
-  { error: itemsDraftItemKeys },
-)
-  // 拒否のためだけの項目は、検証の後の値に残さない
-  .transform(({ owned: _owned, existingItemId: _existing, ...item }) => item);
+// アイテムだけの登録案のアイテム。決まった項目以外（所有・登録済みのアイテムの ID を含む）は、黙って捨てずに拒否する。
+// 「渡せない項目」を入力の定義（JSON Schema）に書くと not: {} になり、AI の側が読めないおそれがあるため、定義には出さない
+const itemsDraftItemSchema = z.strictObject(newItemShape, { error: itemsDraftItemKeys });
 
 function itemsDraftKeys(issue: { code?: string; keys?: string[] }): string | undefined {
   if (issue.code !== "unrecognized_keys") return undefined;
@@ -279,9 +274,13 @@ export function parseWith<S extends z.ZodType>(schema: S, body: unknown): z.outp
   return parsed.data;
 }
 
+// 渡せない項目の誤りは、ほかの項目の誤り（必須の項目が無い、など）より先に伝える。
+// 理由が分からないまま、AI が同じ項目を付けて送り直すのを防ぐ
+const PRIORITY_MESSAGES: ReadonlySet<string> = new Set([OWNED_NOT_ALLOWED, EXISTING_NOT_ALLOWED]);
+
 // 最初の検証エラーを、画面にそのまま出せる 1 文にする
 export function firstIssue(error: z.ZodError): string {
-  const issue = error.issues[0];
+  const issue = error.issues.find((candidate) => PRIORITY_MESSAGES.has(candidate.message)) ?? error.issues[0];
   if (!issue) return "入力に誤りがある";
   const path = issue.path.length ? `（${issue.path.join(".")}）` : "";
   return `${issue.message}${path}`;

@@ -192,6 +192,12 @@ describe("AI 向けのツールの一覧と引数", () => {
     }
     // 削除・所有の変更・確定は公開しない
     expect(tools.some((t) => /delete|owned|confirm/.test(t.name))).toBe(false);
+    // 入力の定義に、AI の側が読めないおそれのある書き方（not）を出さない
+    expect(JSON.stringify(tools.map((t) => t.inputSchema))).not.toContain('"not"');
+    // save_drafts は、コーデ（looks）とアイテムだけ（itemDrafts）の両方を受け取る。渡せない項目（owned）は定義に出さない
+    const saveDrafts = tools.find((t) => t.name === "save_drafts");
+    expect(Object.keys(saveDrafts?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["inboxId", "version", "looks", "itemDrafts"]));
+    expect(JSON.stringify(saveDrafts?.inputSchema)).not.toContain('"owned"');
     const save = tools.find((t) => t.name === "save_drafts");
     expect(JSON.stringify(save?.inputSchema)).toContain("existingItemId");
   });
