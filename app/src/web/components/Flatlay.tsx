@@ -1,6 +1,7 @@
-import { CATEGORY_LABEL, type SlotPiece } from "../../shared/domain";
+import type { SlotPiece } from "../../shared/domain";
 import { layoutFlat } from "../lib/flatlay";
 import { CroppedImage } from "./CroppedImage";
+import { GarmentShape } from "./GarmentShape";
 
 // 服を並べた絵（要件定義書 4.8）。構成アイテムの画像を、着たときの位置に合わせて並べる。
 // 画像として保存せず、表示のたびに組み立てる。親（.look-photo）の 4:5 の枠いっぱいに広がる
@@ -19,7 +20,7 @@ export function Flatlay({ pieces, title }: { pieces: SlotPiece[]; title: string 
           {p.item.imageUrl ? (
             <CroppedImage src={p.item.imageUrl} crop={p.item.crop} fit="contain" alt="" />
           ) : (
-            <div className="flat-board">{CATEGORY_LABEL[p.item.category]}</div>
+            <GarmentShape category={p.item.category} />
           )}
         </div>
       ))}

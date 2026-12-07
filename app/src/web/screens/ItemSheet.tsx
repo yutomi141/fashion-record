@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CATEGORY_LABEL, type ItemDetail } from "../../shared/domain";
+import { CATEGORY_LABEL, type ItemDetail, type LookSummary } from "../../shared/domain";
 import { ItemName, ItemThumb, LookCover, OWN_FLIP_MS, StatusMessage, itemSpec } from "../components/parts";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
@@ -9,6 +9,14 @@ import { ItemForm } from "./ItemForm";
 function ownedMessage(owned: boolean, cleared: number): string {
   const base = owned ? "所有にした" : "気になるに戻した";
   return cleared > 0 ? `${base}（代用を ${cleared} 件外した）` : base;
+}
+
+// コーデの中でこのアイテムが何として入っているか。お手本と代用の両方なら両方を出す
+function usedRole(look: LookSummary, itemId: string): string {
+  const asModel = look.pieces.some((piece) => piece.item.id === itemId);
+  const asSubstitute = look.pieces.some((piece) => piece.substitute?.id === itemId);
+  if (asModel && asSubstitute) return "お手本・代用";
+  return asSubstitute ? "代用で着る" : "お手本";
 }
 
 function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: () => void; onClose: () => void }) {
@@ -81,7 +89,8 @@ function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: (
           {item.looks.map((look) => (
             <a key={look.id} href={`#/look/${encodeURIComponent(look.id)}`} onClick={onClose}>
               <LookCover look={look} />
-              {look.title}
+              <span className="used-title">{look.title}</span>
+              <span className="used-role">{usedRole(look, item.id)}</span>
             </a>
           ))}
         </div>

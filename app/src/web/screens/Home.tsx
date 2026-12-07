@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DEFAULT_LOOK_FILTER, LOOK_FILTERS, LOOK_FILTER_LABEL, type LookFilter, type LookSummary, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
 import { tagKey } from "../../shared/tags";
 import { GlassTabs } from "../components/liquid-glass/glass-tabs";
@@ -13,6 +13,24 @@ const VIEWS: [CoverView, string][] = [
   ["photo", "写真"],
   ["items", "アイテム"],
 ];
+// 見出しの季節の絵（public/seasons）。今の季節の絵だけ先に読み、ほかは開いたあとに読んでおく
+const seasonArtUrl = (season: Season): string => `/seasons/${season}.webp`;
+
+const SEASON_ART_PRELOAD_DELAY_MS = 1500;
+
+// 開いて少し待ってから、4 季節の絵をまとめて読んでおく（今の季節の分は読み込み済みなので通信しない）
+function usePreloadSeasonArt(): void {
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      for (const season of SEASONS) {
+        const img = new Image();
+        img.src = seasonArtUrl(season);
+      }
+    }, SEASON_ART_PRELOAD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+}
+
 // 表示の切り替えは端末に覚えておく（覚えられなくても動く）
 const VIEW_STORAGE_KEY = "fukulog.coverView";
 
@@ -66,6 +84,7 @@ export function Home() {
   const [tag, setTag] = useState<string | null>(null);
   const [view, setView] = useState<CoverView>(loadView);
   const version = useDataVersion();
+  usePreloadSeasonArt();
   // 絞り込みはサーバーで行う
   const { data, error, loading, reload } = useLoad(() => api.looks(season, filter, tag), `${season}:${filter}:${tag ?? ""}:${version}`);
   const looks = data?.looks ?? [];
@@ -77,6 +96,12 @@ export function Home() {
   return (
     <>
       <header className="season-head">
+        {/* 季節の絵。下の端は波の形に切る。季節を替えるたびに key で入れ替えて、ふわっと出す */}
+        <div className="season-art" aria-hidden="true">
+          <div className="season-art-clip">
+            <img key={season} src={seasonArtUrl(season)} alt="" decoding="async" />
+          </div>
+        </div>
         <div className="head-line">
           <div className="book">ふくログ</div>
           <a className="head-link" href="#/settings">
