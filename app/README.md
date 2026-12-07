@@ -17,6 +17,15 @@ npm run typecheck
 
 D1 と R2 は、どちらもローカルの再現（`.wrangler/state/`）を使う。
 
-## Cloudflare に接続するコマンドを実行しない
+## デプロイ
 
-wrangler のログイン先は、このアプリのアカウントとは限らない。`wrangler deploy`、`wrangler d1 create`、`--remote` つきのコマンドは、`../docs/実装手順.md` の「Cloudflare に接続するときの決まり」の手順を踏むまで実行しない。
+公開先は個人の Cloudflare アカウント（`wrangler.jsonc` の `account_id`）。`wrangler login` のアカウントとは別なので、個人アカウントの API トークンを読み込んでから実行する。トークンはリポジトリの外のファイルに置く。
+
+```bash
+set -a && . /path/to/cloudflare.env && set +a        # リポジトリの外に置いた、トークンを書いたファイル
+npx wrangler whoami                                   # 個人アカウントであることを確かめる
+npx wrangler d1 migrations apply fukulog --remote     # migrations/ を足したときだけ
+npm run build && npx wrangler deploy
+```
+
+トークンを読み込まずに `wrangler deploy` や `--remote` つきのコマンドを実行しない。手順と経緯は `../docs/実装手順.md` の「Cloudflare に接続するときの決まり」と第 2 段にある。
