@@ -4,12 +4,19 @@ import {
   type LookDetail,
   type LookFilter,
   type LookSummary,
+  type PieceItem,
   type Rect,
   SEASONS,
   type Season,
   type Slot,
+  type SlotPiece,
+  type WornPhoto,
   imageUrl,
 } from "../../shared/domain";
+
+// 絵の材料を付ける前のコーデ
+type LookBase = Omit<LookSummary, "pieces">;
+type WornRow = { id: string; image_key: string; worn_on: string | null; created_at: string };
 
 export type LookRow = {
   id: string;
@@ -78,7 +85,7 @@ function toSeasons(csv: string | null): Season[] {
   return SEASONS.filter((s) => found.has(s));
 }
 
-export function toSummary(row: LookRow): LookSummary {
+export function toSummary(row: LookRow): LookBase {
   return {
     id: row.id,
     title: row.title,
@@ -113,6 +120,42 @@ export function toItem(row: ItemRow): Item {
   };
 }
 
+// 枠と、そのお手本・代用のアイテムを、接頭辞つきの列（i_*, s_*）で取る
+const SLOT_SELECT = `
+  SELECT sl.id AS slot_id, sl.look_id, sl.position, ${itemColumns("i", "i_")}, ${itemColumns("s", "s_")}
+  FROM slots sl
+  JOIN items i ON i.id = sl.item_id
+  LEFT JOIN items s ON s.id = sl.substitute_item_id`;
+
+const toPieceItem = ({ id, category, name, imageUrl: url, crop, owned }: Item): PieceItem => ({ id, category, name, imageUrl: url, crop, owned });
+const toPiece = (slot: Pick<Slot, "item" | "substitute">): SlotPiece => ({
+  item: toPieceItem(slot.item),
+  substitute: slot.substitute ? toPieceItem(slot.substitute) : null,
+});
+
+// 枠の行（SLOT_SELECT）を、コーデごとの絵の材料に振り分ける（行は位置の順に並んでいる前提）
+function groupPieces(rows: Record<string, unknown>[]): Map<string, SlotPiece[]> {
+  const byLook = new Map<string, SlotPiece[]>();
+  for (const row of rows) {
+    const item = pickItem(row, "i_");
+    if (!item) continue;
+    const list = byLook.get(String(row.look_id)) ?? [];
+    list.push(toPiece({ item, substitute: pickItem(row, "s_") }));
+    byLook.set(String(row.look_id), list);
+  }
+  return byLook;
+}
+
+const withPieces = (looks: LookBase[], pieces: Map<string, SlotPiece[]>): LookSummary[] =>
+  looks.map((look) => ({ ...look, pieces: pieces.get(look.id) ?? [] }));
+
+const toWornPhoto = (row: WornRow): WornPhoto => ({
+  id: row.id,
+  imageUrl: imageUrl(row.image_key) ?? "",
+  wornOn: row.worn_on,
+  createdAt: row.created_at,
+});
+
 // 接頭辞つきの列（i_id, s_id …）から、アイテム 1 件分を取り出す
 function pickItem(row: Record<string, unknown>, prefix: string): Item | null {
   if (row[`${prefix}id`] === null || row[`${prefix}id`] === undefined) return null;
@@ -123,7 +166,8 @@ function pickItem(row: Record<string, unknown>, prefix: string): Item | null {
 export class LookQueries {
   constructor(private readonly db: D1Database) {}
 
-  // 一覧。コーデごとの枠やアイテムを 1 件ずつ問い合わせず、1 回の問い合わせで集計する
+  // 一覧。揃い具合は 1 回の問い合わせで集計し、絵の材料（枠とアイテム）は、
+  // 一覧に出るコーデの分を 1 回の問い合わせでまとめて取る。コーデごとに問い合わせない
   async list(season: Season | null, filter: LookFilter = "all"): Promise<LookSummary[]> {
     const { results } = await this.db
       .prepare(
@@ -135,19 +179,28 @@ export class LookQueries {
       )
       .bind(season, filter)
       .all<LookRow>();
-    return results.map(toSummary);
+    const looks = results.map(toSummary);
+    if (looks.length === 0) return [];
+    const pieces = await this.db
+      .prepare(`${SLOT_SELECT} WHERE sl.look_id IN (SELECT value FROM json_each(?1)) ORDER BY sl.look_id, sl.position`)
+      .bind(JSON.stringify(looks.map((look) => look.id)))
+      .all<Record<string, unknown>>();
+    return withPieces(looks, groupPieces(pieces.results));
   }
 
-  // あるアイテムをお手本か代用として使っているコーデの一覧を取る文。ほかの問い合わせと batch でまとめて流す
-  usingItemStatement(itemId: string): D1PreparedStatement {
-    return this.db
-      .prepare(
-        `${LOOK_SELECT}
-         WHERE l.id IN (SELECT look_id FROM slots WHERE item_id = ?1 OR substitute_item_id = ?1)
-         GROUP BY l.id
-         ${LOOK_ORDER}`,
-      )
-      .bind(itemId);
+  // あるアイテムをお手本か代用として使っているコーデの一覧を取る文（コーデと絵の材料の 2 つ）。
+  // ほかの問い合わせと batch でまとめて流し、結果は usingItemResults で組み立てる
+  usingItemStatements(itemId: string): [D1PreparedStatement, D1PreparedStatement] {
+    const using = "SELECT look_id FROM slots WHERE item_id = ?1 OR substitute_item_id = ?1";
+    return [
+      this.db.prepare(`${LOOK_SELECT} WHERE l.id IN (${using}) GROUP BY l.id ${LOOK_ORDER}`).bind(itemId),
+      this.db.prepare(`${SLOT_SELECT} WHERE sl.look_id IN (${using}) ORDER BY sl.look_id, sl.position`).bind(itemId),
+    ];
+  }
+
+  static usingItemResults(lookResult: D1Result | undefined, pieceResult: D1Result | undefined): LookSummary[] {
+    const looks = ((lookResult?.results ?? []) as LookRow[]).map(toSummary);
+    return withPieces(looks, groupPieces((pieceResult?.results ?? []) as Record<string, unknown>[]));
   }
 
   async seasonCounts(): Promise<Record<Season, number>> {
@@ -160,18 +213,10 @@ export class LookQueries {
   }
 
   async find(id: string): Promise<LookDetail | null> {
-    const [lookResult, slotResult] = await this.db.batch([
+    const [lookResult, slotResult, wornResult] = await this.db.batch([
       this.db.prepare(`${LOOK_SELECT} WHERE l.id = ?1 GROUP BY l.id`).bind(id),
-      this.db
-        .prepare(
-          `SELECT sl.id AS slot_id, sl.position, ${itemColumns("i", "i_")}, ${itemColumns("s", "s_")}
-           FROM slots sl
-           JOIN items i ON i.id = sl.item_id
-           LEFT JOIN items s ON s.id = sl.substitute_item_id
-           WHERE sl.look_id = ?1
-           ORDER BY sl.position`,
-        )
-        .bind(id),
+      this.db.prepare(`${SLOT_SELECT} WHERE sl.look_id = ?1 ORDER BY sl.position`).bind(id),
+      this.wornStatement(id),
     ]);
     const look = (lookResult?.results as LookRow[] | undefined)?.[0];
     if (!look) return null;
@@ -180,6 +225,28 @@ export class LookQueries {
       if (!item) return [];
       return [{ id: String(row.slot_id), position: Number(row.position), item, substitute: pickItem(row, "s_") }];
     });
-    return { ...toSummary(look), sourceAccount: look.source_account, sourceUrl: look.source_url, slots };
+    return {
+      ...toSummary(look),
+      pieces: slots.map(toPiece),
+      sourceAccount: look.source_account,
+      sourceUrl: look.source_url,
+      slots,
+      wornPhotos: ((wornResult?.results ?? []) as WornRow[]).map(toWornPhoto),
+    };
+  }
+
+  // 着た写真の一覧。着た日の新しい順（日付の無いものは後ろ）、同じ日は追加した順の新しいほうから
+  async wornPhotos(lookId: string): Promise<WornPhoto[]> {
+    const { results } = await this.wornStatement(lookId).all<WornRow>();
+    return results.map(toWornPhoto);
+  }
+
+  private wornStatement(lookId: string): D1PreparedStatement {
+    return this.db
+      .prepare(
+        `SELECT id, image_key, worn_on, created_at FROM worn_photos WHERE look_id = ?1
+         ORDER BY worn_on IS NULL, worn_on DESC, created_at DESC, id`,
+      )
+      .bind(lookId);
   }
 }

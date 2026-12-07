@@ -66,6 +66,8 @@ const newItemSchema = z.object({ ...itemFields, crop: rectSchema.nullish().trans
 
 const existingItemSchema = z.object({ existingItemId: z.string().min(1).max(64) }).strict();
 
+const DUPLICATE_ITEM = "同じアイテムを 1 つのコーデに 2 回入れられない";
+
 const titleSchema = requiredText(LIMITS.title, "名前", "名前を入れる");
 
 export const draftPayloadSchema = z.object({
@@ -74,7 +76,15 @@ export const draftPayloadSchema = z.object({
   sourceAccount: optionalText(LIMITS.account, "アカウント名"),
   sourceUrl: httpsUrl,
   crop: rectSchema,
-  items: z.array(z.union([existingItemSchema, newItemSchema])).min(1, "アイテムを 1 つ以上入れる").max(LIMITS.itemsPerLook),
+  items: z
+    .array(z.union([existingItemSchema, newItemSchema]))
+    .min(1, "アイテムを 1 つ以上入れる")
+    .max(LIMITS.itemsPerLook)
+    // 同じ登録済みアイテムを 2 回指すと、1 つのコーデに同じアイテムの枠が 2 つできるため拒否する
+    .refine((items) => {
+      const ids = items.flatMap((item) => ("existingItemId" in item ? [item.existingItemId] : []));
+      return new Set(ids).size === ids.length;
+    }, DUPLICATE_ITEM),
 }) satisfies z.ZodType<DraftPayload, unknown>;
 
 export type ParsedDraftPayload = z.output<typeof draftPayloadSchema>;
@@ -85,7 +95,7 @@ const itemIdsSchema = z
   .array(idSchema, { error: "アイテムを 1 つ以上入れる" })
   .min(1, "アイテムを 1 つ以上入れる")
   .max(LIMITS.itemsPerLook, `アイテムは ${LIMITS.itemsPerLook} 点までにする`)
-  .refine((ids) => new Set(ids).size === ids.length, "同じアイテムを 1 つのコーデに 2 回入れられない");
+  .refine((ids) => new Set(ids).size === ids.length, DUPLICATE_ITEM);
 
 // 「自分で組む」コーデの作成。出どころは持たない
 export const newLookSchema = z.object({
@@ -116,6 +126,14 @@ export type ParsedNewItemInput = z.output<typeof newItemInputSchema>;
 
 export const ownedSchema = z.object({ owned: z.boolean({ error: "所有かどうかは true か false で指定する" }) });
 export const substituteSchema = z.object({ itemId: z.string({ error: "代用にするアイテムを選ぶ" }).min(1, "代用にするアイテムを選ぶ").max(64, "代用にするアイテムを選ぶ") });
+
+// 着た写真の日付（任意）。YYYY-MM-DD の実在する日付だけを受け付ける
+export const wornOnSchema = z
+  .string({ error: "日付は YYYY-MM-DD の形で入れる" })
+  .trim()
+  .refine((v) => v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v)), "日付は YYYY-MM-DD の形で入れる")
+  .nullish()
+  .transform((v) => (v ? v : null));
 
 // 検証に通らなければ、最初の理由を 400 で返す
 export function parseWith<S extends z.ZodType>(schema: S, body: unknown): z.output<S> {

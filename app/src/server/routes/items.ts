@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { CATEGORIES, type DeleteItemResponse, type ItemsResponse, type OkResponse, OWNERSHIP_FILTERS } from "../../shared/domain";
 import { notFound } from "../errors";
-import { parseQuery, readJson } from "../http";
+import { parseQuery, readForm, readJson } from "../http";
 import { ItemQueries } from "../queries/itemQueries";
 import { ItemService } from "../services/itemService";
 import { itemUpdateSchema, newItemInputSchema, ownedSchema, parseWith } from "../validation";
@@ -25,21 +25,32 @@ itemRoutes.get("/:id", async (c) => {
 
 itemRoutes.post("/", async (c) => {
   const input = parseWith(newItemInputSchema, await readJson(c.req.raw));
-  return c.json(await new ItemService(c.env.DB).create(input), 201);
+  return c.json(await new ItemService(c.env.DB, c.env.IMAGES).create(input), 201);
 });
 
 itemRoutes.put("/:id", async (c) => {
   const input = parseWith(itemUpdateSchema, await readJson(c.req.raw));
-  await new ItemService(c.env.DB).update(c.req.param("id"), input);
+  await new ItemService(c.env.DB, c.env.IMAGES).update(c.req.param("id"), input);
   return c.json({ ok: true } satisfies OkResponse);
 });
 
 itemRoutes.put("/:id/owned", async (c) => {
   const { owned } = parseWith(ownedSchema, await readJson(c.req.raw));
-  return c.json(await new ItemService(c.env.DB).setOwned(c.req.param("id"), owned));
+  return c.json(await new ItemService(c.env.DB, c.env.IMAGES).setOwned(c.req.param("id"), owned));
 });
 
 itemRoutes.delete("/:id", async (c) => {
-  const { clearedSubstitutes } = await new ItemService(c.env.DB).delete(c.req.param("id"));
+  const { clearedSubstitutes } = await new ItemService(c.env.DB, c.env.IMAGES).delete(c.req.param("id"));
   return c.json({ ok: true, clearedSubstitutes } satisfies DeleteItemResponse);
+});
+
+// 写真（multipart の image）。PNG の透明の背景は保ったまま保存する。置き換えると切り抜き範囲は外れる
+itemRoutes.put("/:id/image", async (c) => {
+  const form = await readForm(c.req);
+  return c.json(await new ItemService(c.env.DB, c.env.IMAGES).setImage(c.req.param("id"), form.image));
+});
+
+itemRoutes.delete("/:id/image", async (c) => {
+  await new ItemService(c.env.DB, c.env.IMAGES).removeImage(c.req.param("id"));
+  return c.json({ ok: true } satisfies OkResponse);
 });

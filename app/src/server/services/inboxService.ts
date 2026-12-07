@@ -3,13 +3,14 @@ import {
   type DraftPayload,
   type DraftStatus,
   type InboxEntry,
+  IMAGE_PREFIX,
   type InboxStatus,
   LIMITS,
-  UPLOAD_TYPES,
   imageUrl,
 } from "../../shared/domain";
 import { AppError, notFound } from "../errors";
 import type { ParsedDraftPayload } from "../validation";
+import { ImageStore } from "./imageStore";
 
 type InboxRow = {
   id: string;
@@ -74,28 +75,16 @@ export class InboxService {
     }));
   }
 
-  async upload(file: File, width: number, height: number): Promise<{ id: string }> {
-    if (!(UPLOAD_TYPES as readonly string[]).includes(file.type)) {
-      throw new AppError(415, "JPEG・PNG・WebP の画像だけアップロードできる");
-    }
-    if (file.size === 0) throw new AppError(400, "画像が空になっている");
-    if (file.size > LIMITS.uploadBytes) throw new AppError(413, "画像が大きすぎる（8MB まで）");
+  async upload(file: unknown, width: number, height: number): Promise<{ id: string }> {
+    ImageStore.validate(file);
     const validSide = (n: number) => Number.isInteger(n) && n >= 1 && n <= LIMITS.imageSide;
     if (!validSide(width) || !validSide(height)) throw new AppError(400, "画像の大きさが正しくない");
 
     const id = crypto.randomUUID();
-    const key = `inbox/${id}`;
-    await this.images.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
-    try {
-      await this.db
-        .prepare("INSERT INTO inbox (id, image_key, width, height) VALUES (?1, ?2, ?3, ?4)")
-        .bind(id, key, width, height)
-        .run();
-    } catch (e) {
-      // 行を作れなかったときは、保存した画像を残さない
-      await this.images.delete(key);
-      throw e;
-    }
+    // 行を作れなかったときは、保存した画像を残さない
+    await new ImageStore(this.images).saveWith(IMAGE_PREFIX.inbox, file, (key) =>
+      this.db.prepare("INSERT INTO inbox (id, image_key, width, height) VALUES (?1, ?2, ?3, ?4)").bind(id, key, width, height).run(),
+    );
     return { id };
   }
 

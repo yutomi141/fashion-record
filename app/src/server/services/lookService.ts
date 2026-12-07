@@ -1,13 +1,21 @@
-import type { Season } from "../../shared/domain";
+import { FULL_RECT, IMAGE_PREFIX, type Rect, type Season, imageUrl } from "../../shared/domain";
 import { AppError, notFound } from "../errors";
 import { isForeignKeyError } from "../http";
 import type { ParsedLookUpdate, ParsedNewLook } from "../validation";
+import { ImageStore } from "./imageStore";
 
 const MISSING_ITEMS = "選んだアイテムの中に、見つからないものがある。選び直してから保存する";
 
 // コーデの作成・更新・削除。どれも 1 回の batch（1 つのトランザクション）で行い、途中で失敗したら何も変えない
 export class LookService {
-  constructor(private readonly db: D1Database) {}
+  private readonly store: ImageStore;
+
+  constructor(
+    private readonly db: D1Database,
+    images: R2Bucket,
+  ) {
+    this.store = new ImageStore(images);
+  }
 
   // 「自分で組む」コーデを作る。写真と出どころは持たない
   async create(input: ParsedNewLook): Promise<{ id: string }> {
@@ -56,15 +64,83 @@ export class LookService {
     await this.runBatch(statements);
   }
 
-  // コーデと、その枠・季節・着た写真の行を消す。アイテムは消さない
+  // コーデと、その枠・季節・着た写真の行を消す。アイテムは消さない。
+  // 登録案から作ったコーデは、元の登録案を「破棄」にする（「この内容で登録」が再び出ないように）。
+  // 未整理の状態は、残りの登録案から決め直す。どれも同じ batch で行う。
+  // 行を消せたら、着た写真と、コーデが持ち主の写真（looks/）を消す。未整理のスクショ（inbox/）は未整理の行が持ち主なので消さない
   async delete(id: string): Promise<void> {
-    await this.assertLookExists(id);
+    const [lookResult, wornResult] = await this.db.batch([
+      this.db.prepare("SELECT image_key FROM looks WHERE id = ?1").bind(id),
+      this.db.prepare("SELECT image_key FROM worn_photos WHERE look_id = ?1").bind(id),
+    ]);
+    const look = (lookResult?.results as { image_key: string | null }[] | undefined)?.[0];
+    if (!look) throw notFound("コーデ");
+    const wornKeys = ((wornResult?.results ?? []) as { image_key: string }[]).map((row) => row.image_key);
+
+    const draftOfLook = "(SELECT draft_id FROM looks WHERE id = ?1)";
     await this.db.batch([
+      this.db
+        .prepare(`UPDATE drafts SET status = 'discarded', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ${draftOfLook}`)
+        .bind(id),
+      // 登録案の状態を変えた後に流す。未確定が残れば「登録案あり」、確定が残れば「登録済み」、どちらも無ければ「読み取り待ち」
+      this.db
+        .prepare(
+          `UPDATE inbox SET version = version + 1,
+             status = CASE
+               WHEN EXISTS (SELECT 1 FROM drafts WHERE inbox_id = inbox.id AND status = 'open') THEN 'drafted'
+               WHEN EXISTS (SELECT 1 FROM drafts WHERE inbox_id = inbox.id AND status = 'confirmed') THEN 'registered'
+               ELSE 'waiting' END
+           WHERE id = (SELECT inbox_id FROM drafts WHERE id = ${draftOfLook}) AND status != 'discarded'`,
+        )
+        .bind(id),
       this.db.prepare("DELETE FROM worn_photos WHERE look_id = ?1").bind(id),
       this.db.prepare("DELETE FROM slots WHERE look_id = ?1").bind(id),
       this.db.prepare("DELETE FROM look_seasons WHERE look_id = ?1").bind(id),
       this.db.prepare("DELETE FROM looks WHERE id = ?1").bind(id),
     ]);
+    await this.store.removeOwned(IMAGE_PREFIX.worn, wornKeys);
+    await this.store.removeOwned(IMAGE_PREFIX.look, [look.image_key]);
+  }
+
+  // 写真を置き換える（「自分で組む」コーデの写真など）。写真全体を使うので、切り抜き範囲は全体に戻す
+  async setImage(id: string, file: unknown): Promise<{ imageUrl: string }> {
+    const before = await this.imageKeyOf(id);
+    const key = await this.store.saveWith(IMAGE_PREFIX.look, file, async (key) => {
+      const result = await this.db
+        .prepare("UPDATE looks SET image_key = ?2, crop_x = ?3, crop_y = ?4, crop_w = ?5, crop_h = ?6 WHERE id = ?1")
+        .bind(id, key, FULL_RECT.x, FULL_RECT.y, FULL_RECT.w, FULL_RECT.h)
+        .run();
+      if (!result.meta.changes) throw notFound("コーデ");
+      return key;
+    });
+    await this.store.removeOwned(IMAGE_PREFIX.look, [before]);
+    return { imageUrl: imageUrl(key) ?? "" };
+  }
+
+  // 写真を外す。写真が無いコーデの表紙は「服を並べた絵」になる
+  async removeImage(id: string): Promise<void> {
+    const before = await this.imageKeyOf(id);
+    await this.db
+      .prepare("UPDATE looks SET image_key = NULL, crop_x = ?2, crop_y = ?3, crop_w = ?4, crop_h = ?5 WHERE id = ?1")
+      .bind(id, FULL_RECT.x, FULL_RECT.y, FULL_RECT.w, FULL_RECT.h)
+      .run();
+    await this.store.removeOwned(IMAGE_PREFIX.look, [before]);
+  }
+
+  // 切り抜き範囲を直す。写真の無いコーデには設定できない
+  async setCrop(id: string, crop: Rect): Promise<void> {
+    const before = await this.imageKeyOf(id);
+    if (!before) throw new AppError(409, "写真の無いコーデには切り抜き範囲を設定できない");
+    await this.db
+      .prepare("UPDATE looks SET crop_x = ?2, crop_y = ?3, crop_w = ?4, crop_h = ?5 WHERE id = ?1")
+      .bind(id, crop.x, crop.y, crop.w, crop.h)
+      .run();
+  }
+
+  private async imageKeyOf(id: string): Promise<string | null> {
+    const row = await this.db.prepare("SELECT image_key FROM looks WHERE id = ?1").bind(id).first<{ image_key: string | null }>();
+    if (!row) throw notFound("コーデ");
+    return row.image_key;
   }
 
   private seasonStatements(lookId: string, seasons: Season[]): D1PreparedStatement[] {

@@ -1,5 +1,5 @@
 import type { Category, Item, ItemDetail, ItemSummary, OwnershipFilter } from "../../shared/domain";
-import { ITEM_SELECT, type ItemRow, LookQueries, type LookRow, toItem, toSummary } from "./lookQueries";
+import { ITEM_SELECT, type ItemRow, LookQueries, toItem } from "./lookQueries";
 
 type ItemSummaryRow = ItemRow & { look_count: number };
 
@@ -38,7 +38,8 @@ export class ItemQueries {
 
   // 詳細。アイテム・枠での使われ方・使っているコーデの一覧を、1 回の batch で取る
   async detail(id: string): Promise<ItemDetail | null> {
-    const [itemResult, usageResult, lookResult] = await this.db.batch([
+    const [usingLooks, usingPieces] = new LookQueries(this.db).usingItemStatements(id);
+    const [itemResult, usageResult, lookResult, pieceResult] = await this.db.batch([
       this.db.prepare(`${ITEM_SELECT} WHERE id = ?1`).bind(id),
       this.db
         .prepare(
@@ -48,14 +49,15 @@ export class ItemQueries {
            FROM slots WHERE item_id = ?1 OR substitute_item_id = ?1`,
         )
         .bind(id),
-      new LookQueries(this.db).usingItemStatement(id),
+      usingLooks,
+      usingPieces,
     ]);
     const row = (itemResult?.results as ItemRow[] | undefined)?.[0];
     if (!row) return null;
     const usage = (usageResult?.results as { model_slots: number; substitute_slots: number }[] | undefined)?.[0];
     return {
       ...toItem(row),
-      looks: ((lookResult?.results ?? []) as LookRow[]).map(toSummary),
+      looks: LookQueries.usingItemResults(lookResult, pieceResult),
       modelSlotCount: usage?.model_slots ?? 0,
       substituteSlotCount: usage?.substitute_slots ?? 0,
     };

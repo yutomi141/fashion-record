@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { ConnectionsResponse } from "../shared/domain";
 import { OWNER_ID, ownerGuard } from "./access";
 import { AppError, notFound } from "./errors";
-import { readJson } from "./http";
+import { readForm, readJson } from "./http";
 import { AUTHORIZE_PATH, MCP_PATH, authorizeRoutes, publicOrigin } from "./oauth";
 import { itemRoutes } from "./routes/items";
 import { lookRoutes } from "./routes/looks";
@@ -13,7 +13,7 @@ import { InboxService } from "./services/inboxService";
 import { draftPayloadSchema, firstIssue } from "./validation";
 
 // 配信する画像のキーは、このサーバーが付けた形だけを通す
-const IMAGE_KEY = /^(inbox|items|worn)\/[0-9a-f-]{36}$/;
+const IMAGE_KEY = /^(inbox|looks|items|worn)\/[0-9a-f-]{36}$/;
 const IMAGE_CACHE = "private, max-age=86400";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -72,12 +72,8 @@ app.delete("/api/grants/:id", async (c) => {
 app.get("/api/inbox", async (c) => c.json({ inbox: await inboxService(c.env).list() }));
 
 app.post("/api/inbox", async (c) => {
-  const form = await c.req.parseBody().catch(() => {
-    throw new AppError(400, "送られた内容を読み取れない");
-  });
-  const file = form.image;
-  if (!(file instanceof File)) throw new AppError(400, "画像を選ぶ");
-  const created = await inboxService(c.env).upload(file, Number(form.width), Number(form.height));
+  const form = await readForm(c.req);
+  const created = await inboxService(c.env).upload(form.image, Number(form.width), Number(form.height));
   return c.json(created, 201);
 });
 

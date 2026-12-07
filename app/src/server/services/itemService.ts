@@ -1,15 +1,23 @@
-import type { OwnedResponse } from "../../shared/domain";
+import { IMAGE_PREFIX, type OwnedResponse, imageUrl } from "../../shared/domain";
 import { AppError, notFound } from "../errors";
 import { isForeignKeyError } from "../http";
 import { ItemQueries } from "../queries/itemQueries";
 import type { ParsedItemUpdate, ParsedNewItemInput } from "../validation";
+import { ImageStore } from "./imageStore";
 
 const USED_AS_MODEL = "コーデの枠でお手本として使われているアイテムは削除できない。先にコーデから外す";
 
 // アイテムの作成・更新・所有の切り替え・削除。
 // 代用の解除が伴う操作は、アイテムの変更と同じ batch（1 つのトランザクション）で行い、途中で失敗したら何も変えない
 export class ItemService {
-  constructor(private readonly db: D1Database) {}
+  private readonly store: ImageStore;
+
+  constructor(
+    private readonly db: D1Database,
+    images: R2Bucket,
+  ) {
+    this.store = new ImageStore(images);
+  }
 
   async create(input: ParsedNewItemInput): Promise<{ id: string }> {
     const id = crypto.randomUUID();
@@ -65,12 +73,44 @@ export class ItemService {
     return { item, clearedSubstitutes: cleared?.meta.changes ?? 0 };
   }
 
-  // お手本として使われているアイテムは削除できない。代用としてだけ使われているアイテムは、代用を解除してから削除する
+  // 写真を置き換える。写真全体を使うので、切り抜き範囲は外す。
+  // 前の写真はアイテムが持ち主のもの（items/）だけを消す。登録案から作ったアイテムが指す未整理のスクショは消さない
+  async setImage(id: string, file: unknown): Promise<{ imageUrl: string }> {
+    const before = await this.imageKeyOf(id);
+    const key = await this.store.saveWith(IMAGE_PREFIX.item, file, async (key) => {
+      const result = await this.db
+        .prepare("UPDATE items SET image_key = ?2, crop_x = NULL, crop_y = NULL, crop_w = NULL, crop_h = NULL WHERE id = ?1")
+        .bind(id, key)
+        .run();
+      if (!result.meta.changes) throw notFound("アイテム");
+      return key;
+    });
+    await this.store.removeOwned(IMAGE_PREFIX.item, [before]);
+    return { imageUrl: imageUrl(key) ?? "" };
+  }
+
+  async removeImage(id: string): Promise<void> {
+    const before = await this.imageKeyOf(id);
+    await this.db
+      .prepare("UPDATE items SET image_key = NULL, crop_x = NULL, crop_y = NULL, crop_w = NULL, crop_h = NULL WHERE id = ?1")
+      .bind(id)
+      .run();
+    await this.store.removeOwned(IMAGE_PREFIX.item, [before]);
+  }
+
+  private async imageKeyOf(id: string): Promise<string | null> {
+    const row = await this.db.prepare("SELECT image_key FROM items WHERE id = ?1").bind(id).first<{ image_key: string | null }>();
+    if (!row) throw notFound("アイテム");
+    return row.image_key;
+  }
+
+  // お手本として使われているアイテムは削除できない。代用としてだけ使われているアイテムは、代用を解除してから削除する。
+  // 行を消せたら、アイテムが持ち主の写真も消す
   async delete(id: string): Promise<{ clearedSubstitutes: number }> {
     const row = await this.db
-      .prepare("SELECT EXISTS (SELECT 1 FROM slots WHERE item_id = ?1) AS used_as_model FROM items WHERE id = ?1")
+      .prepare("SELECT image_key, EXISTS (SELECT 1 FROM slots WHERE item_id = ?1) AS used_as_model FROM items WHERE id = ?1")
       .bind(id)
-      .first<{ used_as_model: number }>();
+      .first<{ image_key: string | null; used_as_model: number }>();
     if (!row) throw notFound("アイテム");
     if (row.used_as_model) throw new AppError(409, USED_AS_MODEL);
     try {
@@ -78,6 +118,7 @@ export class ItemService {
         this.db.prepare("UPDATE slots SET substitute_item_id = NULL WHERE substitute_item_id = ?1").bind(id),
         this.db.prepare("DELETE FROM items WHERE id = ?1").bind(id),
       ]);
+      await this.store.removeOwned(IMAGE_PREFIX.item, [row.image_key]);
       return { clearedSubstitutes: cleared?.meta.changes ?? 0 };
     } catch (e) {
       // 確かめた後にお手本として使われた場合は、外部キーの違反として batch 全体が取り消される

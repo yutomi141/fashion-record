@@ -90,6 +90,11 @@ export type Item = {
   owned: boolean;
 };
 
+// 「服を並べた絵」（要件定義書 4.8）を組み立てるのに使う、アイテムの一部の項目
+export type PieceItem = Pick<Item, "id" | "category" | "name" | "imageUrl" | "crop" | "owned">;
+// 枠 1 つ分の絵の材料。代用があれば代用の画像を使う
+export type SlotPiece = { item: PieceItem; substitute: PieceItem | null };
+
 export type LookSummary = {
   id: string;
   title: string;
@@ -98,14 +103,20 @@ export type LookSummary = {
   seasons: Season[];
   total: number;
   filled: number;
+  // 枠の並び順
+  pieces: SlotPiece[];
 };
 
 export type Slot = { id: string; position: number; item: Item; substitute: Item | null };
+
+// 着た写真。wornOn は YYYY-MM-DD
+export type WornPhoto = { id: string; imageUrl: string; wornOn: string | null; createdAt: string };
 
 export type LookDetail = LookSummary & {
   sourceAccount: string | null;
   sourceUrl: string | null;
   slots: Slot[];
+  wornPhotos: WornPhoto[];
 };
 
 export type Draft = {
@@ -172,5 +183,11 @@ export type DeleteItemResponse = { ok: true; clearedSubstitutes: number };
 export type ApiKeySummary = { id: string; name: string; createdAt: string; revokedAt: string | null };
 export type GrantSummary = { id: string; name: string; redirectUri: string | null; createdAt: string };
 export type ConnectionsResponse = { mcpUrl: string; keys: ApiKeySummary[]; grants: GrantSummary[] };
+
+// 画像の保存先（R2 のキーの接頭辞）。行が自分の接頭辞の画像だけを消す
+// - inbox/: 未整理のスクショ。未整理の行が持ち主で、登録案から作ったコーデ・アイテムは参照するだけ
+// - looks/: 「自分で組む」コーデの写真。items/: アイテムの写真。worn/: 着た写真
+export const IMAGE_PREFIX = { inbox: "inbox", look: "looks", item: "items", worn: "worn" } as const;
+export type ImagePrefix = (typeof IMAGE_PREFIX)[keyof typeof IMAGE_PREFIX];
 
 export const imageUrl = (key: string | null): string | null => (key ? `/img/${key}` : null);
