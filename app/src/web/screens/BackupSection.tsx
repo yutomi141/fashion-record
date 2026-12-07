@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { BACKUP_COUNT_LABEL, type BackupCounts, RESTORE_CONFIRM_WORD, type RestoreCheckResponse, type RestoreResponse, backupFileName } from "../../shared/backup";
 import { api, fetchImageBlob } from "../lib/api";
 import { CancelledError, type ParsedBackup, buildBackupTar, parseBackupFile, throwIfCancelled } from "../lib/backupFile";
-import { notifyDataChanged } from "../lib/hooks";
+import { StatusMessage } from "../components/parts";
+import { notifyDataChanged, useBusy, useLoad } from "../lib/hooks";
 
 const MB = 1024 * 1024;
 // ダウンロード用の一時的な URL を、保存が始まるまで残しておく時間
@@ -318,11 +319,106 @@ function RestorePart() {
   );
 }
 
+// ── 毎日の自動バックアップ ──
+// サーバーが毎日 3 時（日本時間）に控えを取る。ここでは残っている日付を出し、選んだ日の状態に戻せる。
+// 今のデータはすべて置き換わるので、ファイルからの復元と同じ確認の言葉を求める
+function AutoBackupPart() {
+  const loaded = useLoad(() => api.autoBackups(), "auto-backups");
+  const [date, setDate] = useState("");
+  const [word, setWord] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [result, setResult] = useState<RestoreResponse | null>(null);
+  const { busy, error, run } = useBusy();
+  const dates = loaded.data?.dates ?? [];
+  const chosen = date || dates[0] || "";
+
+  const restore = () =>
+    run(async () => {
+      const done = await api.restoreAutoBackup(chosen, RESTORE_CONFIRM_WORD);
+      setResult(done);
+      setConfirming(false);
+      setWord("");
+      notifyDataChanged();
+    }, "戻せなかった（今のデータは変えていない）");
+
+  return (
+    <section className="section">
+      <h2>毎日の自動バックアップ</h2>
+      {loaded.data ? (
+        dates.length > 0 ? (
+          <>
+            <p>
+              毎日 3 時に、データと画像の控えをサーバーに取っている。最後は {dates[0]}。{loaded.data.keepDays} 日分を残す。
+            </p>
+            <div className="danger-zone">
+              <h3>選んだ日の状態に戻す</h3>
+              <label className="field">
+                <span>戻す日</span>
+                <select value={chosen} disabled={busy} onChange={(e) => setDate(e.target.value)}>
+                  {dates.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p>
+                今のデータと画像を<b>すべて消して</b>、{chosen} の控えの状態に置き換える。それより後に足したものは消える。API キーと AI の接続は残る。
+              </p>
+              {confirming ? (
+                <form
+                  className="confirm-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (word.trim() === RESTORE_CONFIRM_WORD) void restore();
+                  }}
+                >
+                  <label className="field">
+                    <span>確かめるため「{RESTORE_CONFIRM_WORD}」と入力する</span>
+                    <input type="text" value={word} autoComplete="off" onChange={(e) => setWord(e.target.value)} />
+                  </label>
+                  <div className="actions">
+                    <button type="submit" className="btn danger-solid" disabled={busy || word.trim() !== RESTORE_CONFIRM_WORD}>
+                      {busy ? "戻している" : "すべて消して置き換える"}
+                    </button>
+                    <button type="button" className="btn" disabled={busy} onClick={() => setConfirming(false)}>
+                      やめる
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="actions">
+                  <button type="button" className="btn danger" onClick={() => setConfirming(true)}>
+                    この日の状態に戻す
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <p>毎日 3 時に、データと画像の控えをサーバーに取る。まだ 1 回も取っていない。</p>
+        )
+      ) : (
+        <StatusMessage loading={loaded.loading} error={loaded.error} onRetry={loaded.reload} />
+      )}
+      {result ? (
+        <p className="backup-result" role="status">
+          戻した。{countsText(result.counts)}
+        </p>
+      ) : null}
+      <p className="error" role="alert">
+        {error}
+      </p>
+    </section>
+  );
+}
+
 export function BackupSection() {
   return (
     <>
       <ExportPart />
       <RestorePart />
+      <AutoBackupPart />
     </>
   );
 }

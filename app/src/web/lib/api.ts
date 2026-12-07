@@ -23,7 +23,7 @@ import type {
   SlotRemovalPreview,
   TagsResponse,
 } from "../../shared/domain";
-import type { BackupData, BackupStatus, RestoreCheckResponse, RestoreResponse } from "../../shared/backup";
+import type { AutoBackupStatus, BackupData, BackupStatus, RestoreCheckResponse, RestoreResponse } from "../../shared/backup";
 
 const FALLBACK_ERROR = "通信に失敗した。電波の状態を確かめて、もう一度試す";
 
@@ -133,6 +133,8 @@ export const api = {
   restoreImage: (key: string, image: Blob, signal?: AbortSignal) =>
     request<OkResponse>(`/api/backup/images/${key.split("/").map(enc).join("/")}`, { ...sendImage("PUT", image), signal }),
   restore: (backup: BackupData, confirm: string | null) => request<RestoreResponse>("/api/backup/restore", sendJson("POST", { backup, confirm })),
+  autoBackups: () => request<AutoBackupStatus>("/api/backup/auto", { cache: "no-store" }),
+  restoreAutoBackup: (date: string, confirm: string) => request<RestoreResponse>(`/api/backup/auto/${enc(date)}/restore`, sendJson("POST", { confirm })),
 };
 
 // 画像 1 枚を取る（書き出し用）。本人確認のクッキーで /img/* から取る

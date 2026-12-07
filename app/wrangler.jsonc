@@ -8,6 +8,8 @@
   // 版ごとの確認用アドレスは、Cloudflare Access の対象から外れるので作らない
   "workers_dev": true,
   "preview_urls": false,
+  // 毎日の自動バックアップ。UTC の 18 時 = 日本時間の 3 時（src/server/services/autoBackupService.ts）
+  "triggers": { "crons": ["0 18 * * *"] },
   "main": "src/server/index.ts",
   "compatibility_date": "2026-12-01",
   "send_metrics": false,

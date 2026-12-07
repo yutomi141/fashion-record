@@ -1,6 +1,7 @@
 import { SELF, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { BACKUP_TABLES, BACKUP_VERSION, type BackupData, RESTORE_CONFIRM_WORD, type RestoreCheckResponse, type RestoreResponse } from "../src/shared/backup";
+import { type AutoBackupStatus, BACKUP_TABLES, BACKUP_VERSION, type BackupData, RESTORE_CONFIRM_WORD, type RestoreCheckResponse, type RestoreResponse } from "../src/shared/backup";
+import { AUTO_BACKUP_KEEP, AutoBackupService } from "../src/server/services/autoBackupService";
 import type { LookDraftPayload } from "../src/shared/domain";
 
 const BASE = "http://localhost";
@@ -342,5 +343,66 @@ describe("復元", () => {
     const status = (await (await json("GET", "/api/backup/status")).json()) as { empty: boolean; counts: Record<string, number> };
     expect(status.empty).toBe(false);
     expect(status.counts).toMatchObject({ looks: 2, items: 4, inbox: 2, wornPhotos: 1, tags: 3, images: 6 });
+  });
+});
+
+describe("毎日の自動バックアップ", () => {
+  const withoutBackups = (images: Map<string, unknown>) => new Map([...images].filter(([key]) => !key.startsWith("backups/")));
+
+  it("データを日本時間の日付で控え、画像はまだ控えていないものだけを写す", async () => {
+    await seed();
+    const service = new AutoBackupService(env.DB, env.IMAGES);
+    // 日本時間 12 月 8 日 3 時
+    const first = await service.run(new Date("2026-12-07T18:00:00Z"));
+    expect(first.date).toBe("2026-12-08");
+    const data = (await (await env.IMAGES.get("backups/data/2026-12-08.json"))!.json()) as BackupData;
+    expect(data.images.length).toBeGreaterThan(0);
+    expect(first.copiedImages).toBe(data.images.length);
+    for (const image of data.images) expect(await env.IMAGES.head(`backups/images/${image.key}`)).not.toBeNull();
+
+    const second = await service.run(new Date("2026-12-08T18:00:00Z"));
+    expect(second).toMatchObject({ date: "2026-12-09", copiedImages: 0 });
+    expect((await json("GET", "/api/backup/auto").then((r) => r.json())) as AutoBackupStatus).toEqual({ dates: ["2026-12-09", "2026-12-08"], keepDays: AUTO_BACKUP_KEEP });
+  });
+
+  it("残す日数を超えた古い控えを消す", async () => {
+    const service = new AutoBackupService(env.DB, env.IMAGES);
+    const start = Date.parse("2026-01-01T18:00:00Z");
+    for (let day = 0; day < AUTO_BACKUP_KEEP + 2; day++) await service.run(new Date(start + day * 86_400_000));
+    const { dates } = await service.status();
+    expect(dates).toHaveLength(AUTO_BACKUP_KEEP);
+    // 初日は日本時間の 1 月 2 日。32 日分のうち古い 2 日分が消える
+    expect(dates.at(-1)).toBe("2026-01-04");
+  });
+
+  it("控えの日に戻すと、消した行も画像も元どおりになる。データがあれば確認の言葉が要る", async () => {
+    await seed();
+    const before = await snapshotTables();
+    const beforeImages = withoutBackups(await snapshotImages());
+    await new AutoBackupService(env.DB, env.IMAGES).run(new Date("2026-12-07T18:00:00Z"));
+
+    // 写真のあるアイテムを削除する（画像も消える）
+    const item = await env.DB.prepare("SELECT id FROM items WHERE image_key IS NOT NULL LIMIT 1").first<{ id: string }>();
+    expect((await json("DELETE", `/api/items/${item?.id}`)).status).toBe(200);
+    expect(withoutBackups(await snapshotImages()).size).toBeLessThan(beforeImages.size);
+
+    const refused = await json("POST", "/api/backup/auto/2026-12-08/restore", {});
+    expect(refused.status).toBe(409);
+    const res = await json("POST", "/api/backup/auto/2026-12-08/restore", { confirm: RESTORE_CONFIRM_WORD });
+    expect(res.status).toBe(200);
+    expect(await snapshotTables()).toEqual(before);
+    expect(withoutBackups(await snapshotImages())).toEqual(beforeImages);
+
+    expect((await json("POST", "/api/backup/auto/2026-01-01/restore", { confirm: RESTORE_CONFIRM_WORD })).status).toBe(404);
+    expect((await json("POST", "/api/backup/auto/latest/restore", { confirm: RESTORE_CONFIRM_WORD })).status).toBe(400);
+  });
+
+  it("ふだんの復元の片付けでは、自動バックアップの控えを消さない", async () => {
+    await seed();
+    await new AutoBackupService(env.DB, env.IMAGES).run(new Date("2026-12-07T18:00:00Z"));
+    const backups = [...(await snapshotImages()).keys()].filter((key) => key.startsWith("backups/"));
+    const exported = (await json("GET", "/api/backup").then((r) => r.json())) as BackupData;
+    expect((await json("POST", "/api/backup/restore", { backup: exported, confirm: RESTORE_CONFIRM_WORD })).status).toBe(200);
+    expect([...(await snapshotImages()).keys()].filter((key) => key.startsWith("backups/"))).toEqual(backups);
   });
 });

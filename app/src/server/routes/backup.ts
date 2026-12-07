@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { readForm, readJson } from "../http";
+import { AutoBackupService } from "../services/autoBackupService";
 import { BackupService } from "../services/backupService";
 
 // 書き出しと復元の API（/api/backup）。本人確認（ownerGuard）の内側に置く
@@ -26,3 +27,12 @@ backupRoutes.put("/images/:kind/:id", async (c) => {
 
 // 行を入れ替える。本文は { backup, confirm }。データがあるときは confirm に確認の言葉が要る
 backupRoutes.post("/restore", async (c) => c.json(await service(c.env).restore(await readJson(c.req.raw))));
+
+// 毎日の自動バックアップ（R2 の backups/）の、残っている日付
+backupRoutes.get("/auto", async (c) => c.json(await new AutoBackupService(c.env.DB, c.env.IMAGES).status(), 200, NO_STORE));
+
+// 自動バックアップのその日の状態に戻す。本文は { confirm }。データがあるときは確認の言葉が要る（ふだんの復元と同じ）
+backupRoutes.post("/auto/:date/restore", async (c) => {
+  const { confirm } = ((await readJson(c.req.raw)) ?? {}) as { confirm?: unknown };
+  return c.json(await new AutoBackupService(c.env.DB, c.env.IMAGES).restore(c.req.param("date"), confirm));
+});

@@ -50,6 +50,8 @@ export type BackupStatus = { empty: boolean; counts: BackupCounts };
 // 復元の前の確認の結果。present は、同じ大きさで保存先にすでにある画像（送り直さなくてよい）
 export type RestoreCheckResponse = BackupStatus & { incoming: BackupCounts; present: string[] };
 export type RestoreResponse = { ok: true; counts: BackupCounts; removedImages: number };
+// 毎日の自動バックアップの状態。dates は残っている控えの日付（日本時間、新しい順）
+export type AutoBackupStatus = { dates: string[]; keepDays: number };
 
 // 書き出したファイルの名前（例: fukulog-2026-12-07.tar）。日付は端末の時刻
 export function backupFileName(now: Date): string {
