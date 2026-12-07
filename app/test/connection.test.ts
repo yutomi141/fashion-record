@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { verifyAccessJwt } from "../src/server/access";
 import worker from "../src/server/index";
 import { callTool, listToolsPage } from "../src/server/mcp/handler";
+import { isAllowedRedirectUri } from "../src/server/oauth";
 import type { Tool } from "../src/server/mcp/tools";
 import type { ConnectionsResponse } from "../src/shared/domain";
 
@@ -12,6 +13,8 @@ const BASE = "http://localhost";
 const RESOURCE = `${BASE}/mcp`;
 const MUSE_CALLBACK = "https://agent.meta.ai/api/hatch/oauth/callback";
 const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
+const CHATGPT_STABLE = "https://chatgpt.com/connector_platform_oauth_redirect";
+const CHATGPT_CALLBACK = "https://chatgpt.com/connector/oauth/abc_DEF-123";
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 type RpcResponse = { jsonrpc: string; id: number; result?: Record<string, unknown>; error?: { code: number; message: string } };
@@ -50,14 +53,14 @@ async function register(redirectUris: string[]): Promise<Response> {
 }
 
 // 動的登録 → 認可画面 → 許可 → トークン、までを通す
-async function authorizeFlow(decision: "approve" | "deny", verifierForToken?: string) {
-  const client = (await (await register([CLAUDE_CALLBACK])).json()) as { client_id: string };
+async function authorizeFlow(decision: "approve" | "deny", verifierForToken?: string, callback: string = CLAUDE_CALLBACK) {
+  const client = (await (await register([callback])).json()) as { client_id: string };
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
   const query = new URLSearchParams({
     response_type: "code",
     client_id: client.client_id,
-    redirect_uri: CLAUDE_CALLBACK,
+    redirect_uri: callback,
     code_challenge: challenge,
     code_challenge_method: "S256",
     state: "state-123",
@@ -85,7 +88,7 @@ async function authorizeFlow(decision: "approve" | "deny", verifierForToken?: st
         code: location.searchParams.get("code") ?? "",
         code_verifier: verifierForToken ?? verifier,
         client_id: client.client_id,
-        redirect_uri: CLAUDE_CALLBACK,
+        redirect_uri: callback,
         resource: RESOURCE,
       }),
     });
@@ -243,6 +246,56 @@ describe("OAuth 2.0（PKCE・動的クライアント登録）", () => {
     // 拒否した登録は保存されていない
     const clients = await env.OAUTH_KV.list({ prefix: "client:" });
     expect(clients.keys).toHaveLength(2);
+  });
+
+  it("ChatGPT の返し先（固定のものと、接続ごとの ID が付くもの）は登録でき、似せた返し先は拒否する", async () => {
+    expect((await register([CHATGPT_STABLE])).status).toBe(201);
+    expect((await register([CHATGPT_CALLBACK])).status).toBe(201);
+    expect((await register([`https://chatgpt.com/connector/oauth/${"a".repeat(128)}`])).status).toBe(201);
+
+    const lookalikes = [
+      "https://chatgpt.com.evil.example/connector/oauth/abc",
+      "https://evil.example/chatgpt.com/connector/oauth/abc",
+      "https://chatgpt.com/connector/oauth/../x",
+      "https://chatgpt.com/connector/oauth/abc/../../x",
+      "https://chatgpt.com/connector/oauth/",
+      `https://chatgpt.com/connector/oauth/${"a".repeat(129)}`,
+      "https://chatgpt.com/connector/oauth/abc?next=https://evil.example",
+      "https://chatgpt.com/connector/oauth/abc#frag",
+      "https://chatgpt.com/connector/oauth/abc\n",
+      "https://chatgpt.com/connector/oauth/a.b",
+      "https://chatgpt.com/connector/oauth/abc/extra",
+      "http://chatgpt.com/connector/oauth/abc",
+      "http://chatgpt.com/connector_platform_oauth_redirect",
+      "https://chatgpt.com/connector_platform_oauth_redirect?x=1",
+      "https://chatgpt.com/connector_platform_oauth_redirect/",
+      "https://chatgpt.com:443/connector/oauth/abc",
+      "https://user@chatgpt.com/connector/oauth/abc",
+      "https://CHATGPT.com/connector/oauth/abc",
+    ];
+    for (const uri of lookalikes) {
+      expect(isAllowedRedirectUri(uri), uri).toBe(false);
+      const res = await register([uri]);
+      expect(res.status, uri).toBe(400);
+    }
+    expect(isAllowedRedirectUri(CHATGPT_STABLE)).toBe(true);
+    expect(isAllowedRedirectUri(CHATGPT_CALLBACK)).toBe(true);
+    expect(isAllowedRedirectUri(CLAUDE_CALLBACK)).toBe(true);
+    // 拒否した登録は保存されていない
+    expect((await env.OAUTH_KV.list({ prefix: "client:" })).keys).toHaveLength(3);
+  });
+
+  it("ChatGPT の返し先でも、認可画面からトークンまで通る。画面は新しくできることと、できないことを書く", async () => {
+    const { html, decided, location, tokenRequest } = await authorizeFlow("approve", undefined, CHATGPT_CALLBACK);
+    expect(html).toContain("タグ付け");
+    expect(html).toContain("着た記録の追加");
+    expect(html).toContain("画像の差し替え");
+    expect(html).toContain("破棄の提案");
+    expect(html).toContain("削除と、所有の変更");
+    expect(html).not.toMatch(/ChatGPT|Claude|Muse/);
+    expect(decided.status).toBe(302);
+    expect(`${location.origin}${location.pathname}`).toBe(CHATGPT_CALLBACK);
+    expect((await tokenRequest()).status).toBe(200);
   });
 
   it("認可画面で許可すると、トークンが発行され、そのトークンで /mcp を呼べる", async () => {

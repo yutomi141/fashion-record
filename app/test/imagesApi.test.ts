@@ -309,6 +309,7 @@ describe("服を並べた絵の材料", () => {
     expect(pieces?.[1]).toEqual({
       item: { id: pants, category: "pants", name: "デニム", imageUrl: null, crop: null, owned: false },
       substitute: null,
+      anyOwned: false,
     });
     expect(looks.find((l) => l.id === other)?.pieces.map((p) => p.item.id)).toEqual([pants]);
 

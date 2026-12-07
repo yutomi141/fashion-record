@@ -29,7 +29,8 @@ export function listToolsPage(tools: Tool[], cursor: string | undefined, pageSiz
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema,
-      annotations: { readOnlyHint: tool.readOnly },
+      // 読むだけか・元に戻せない変更をするか・外のサイトにアクセスするか。AI の側が、呼ぶ前の確認に使う
+      annotations: { readOnlyHint: tool.readOnly, destructiveHint: tool.destructive ?? false, openWorldHint: tool.openWorld ?? false },
     })),
     ...(next < tools.length ? { nextCursor: String(next) } : {}),
   };

@@ -10,6 +10,17 @@ export async function readJson(req: Request): Promise<unknown> {
   }
 }
 
+// 本文を省ける要求の JSON を読む。空なら空のオブジェクトとして扱う
+export async function readOptionalJson(req: Request): Promise<unknown> {
+  const text = await req.text();
+  if (text.trim() === "") return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new AppError(400, "送られた内容を読み取れない");
+  }
+}
+
 // クエリの値が決められた候補のどれかであることを確かめる。指定が無ければ null、候補に無ければ 400
 export function parseQuery<T extends string>(raw: string | undefined, allowed: readonly T[], message: string): T | null {
   if (raw === undefined) return null;

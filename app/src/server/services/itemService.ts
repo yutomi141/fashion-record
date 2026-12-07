@@ -3,7 +3,14 @@ import { AppError, notFound } from "../errors";
 import { isForeignKeyError } from "../http";
 import { ItemQueries } from "../queries/itemQueries";
 import type { ParsedItemUpdate, ParsedNewItemInput } from "../validation";
+import { type Actor, activityStatement } from "./activityLog";
+import { AUTO_BACKUP_IMAGE_PREFIX } from "./autoBackupService";
 import { ImageStore } from "./imageStore";
+import { DELETE_EMPTY_WEARS_SQL } from "./wearService";
+
+// 取り込んだ商品画像への置き換えの結果。unchanged は、すでにその画像だったこと。
+// previousImageRemoved は、前の画像を自動バックアップの置き場所に写してから消したこと
+export type ReplaceImageResult = { itemId: string; imageKey: string; previousImageKey: string | null; unchanged: boolean; previousImageRemoved: boolean };
 
 const STATE_CHANGED = "コーデの状態が変わったため削除できなかった。開き直してから、もう一度試す";
 
@@ -14,27 +21,29 @@ export class ItemService {
 
   constructor(
     private readonly db: D1Database,
-    images: R2Bucket,
+    private readonly images: R2Bucket,
   ) {
     this.store = new ImageStore(images);
   }
 
   async create(input: ParsedNewItemInput): Promise<{ id: string }> {
     const id = crypto.randomUUID();
-    await this.db
-      .prepare(
-        `INSERT INTO items (id, category, subcategory, brand, name, color, size, price, product_url, owned)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
-      )
-      .bind(
-        id, input.category, input.subcategory, input.brand, input.name, input.color, input.size, input.price, input.productUrl,
-        input.owned ? 1 : 0,
-      )
-      .run();
+    await this.db.batch([
+      this.db
+        .prepare(
+          `INSERT INTO items (id, category, subcategory, brand, name, color, size, price, product_url, owned, note)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
+        )
+        .bind(
+          id, input.category, input.subcategory, input.brand, input.name, input.color, input.size, input.price, input.productUrl,
+          input.owned ? 1 : 0, input.note ?? null,
+        ),
+      activityStatement(this.db, { type: "item_created", actor: "owner", itemIds: [id] }),
+    ]);
     return { id };
   }
 
-  // 商品情報を置き換える。所有と写真は変えない。
+  // 商品情報を置き換える。所有と写真は変えない。メモは省いたら今のまま。
   // 種類を変えた場合、代用は「お手本と同じ種類」でなくなるので、このアイテムがお手本か代用になっている枠の代用を解除する
   async update(id: string, input: ParsedItemUpdate): Promise<void> {
     const [, updated] = await this.db.batch([
@@ -48,10 +57,14 @@ export class ItemService {
         .bind(id, input.category),
       this.db
         .prepare(
-          `UPDATE items SET category = ?2, subcategory = ?3, brand = ?4, name = ?5, color = ?6, size = ?7, price = ?8, product_url = ?9
+          `UPDATE items SET category = ?2, subcategory = ?3, brand = ?4, name = ?5, color = ?6, size = ?7, price = ?8, product_url = ?9,
+             note = CASE WHEN ?11 = 1 THEN ?10 ELSE note END
            WHERE id = ?1`,
         )
-        .bind(id, input.category, input.subcategory, input.brand, input.name, input.color, input.size, input.price, input.productUrl),
+        .bind(
+          id, input.category, input.subcategory, input.brand, input.name, input.color, input.size, input.price, input.productUrl,
+          input.note ?? null, input.note === undefined ? 0 : 1,
+        ),
     ]);
     if (!updated?.meta.changes) throw notFound("アイテム");
   }
@@ -109,10 +122,46 @@ export class ItemService {
     await this.removeUnusedImage(before);
   }
 
+  // 画像を、取り込んだ商品画像（import_product_image が保存したもの）に置き換える（AI の replace_item_image）。
+  // 切り抜き範囲は外す。前の画像は、アイテムが持ち主の写真（items/ で、商品画像の記録に無く、ほかのアイテムも使っていない）だけを、
+  // 自動バックアップの置き場所に写してから消す。未整理のスクショ（inbox/）と商品画像は消さない
+  async replaceWithProductImage(id: string, imageKey: string, actor: Actor): Promise<ReplaceImageResult> {
+    const [itemResult, productResult] = await this.db.batch([
+      this.db.prepare("SELECT image_key FROM items WHERE id = ?1").bind(id),
+      this.db.prepare("SELECT 1 AS found FROM product_images WHERE image_key = ?1").bind(imageKey),
+    ]);
+    const item = (itemResult?.results as { image_key: string | null }[] | undefined)?.[0];
+    if (!item) throw notFound("アイテム");
+    if (!(productResult?.results ?? []).length) {
+      throw new AppError(409, `商品画像「${imageKey}」は取り込まれていない。import_product_image が返したキーを使う`);
+    }
+    const before = item.image_key;
+    if (before === imageKey) return { itemId: id, imageKey, previousImageKey: before, unchanged: true, previousImageRemoved: false };
+
+    const [updated] = await this.db.batch([
+      // 確かめた後に画像が変わっていたら書き換えない（消す画像を取り違えないため）
+      this.db
+        .prepare("UPDATE items SET image_key = ?2, crop_x = NULL, crop_y = NULL, crop_w = NULL, crop_h = NULL WHERE id = ?1 AND image_key IS ?3")
+        .bind(id, imageKey, before),
+      activityStatement(
+        this.db,
+        { type: "item_image_replaced", actor, itemIds: [id], detail: { previousImageKey: before, imageKey } },
+        "(SELECT image_key FROM items WHERE id = ?8) = ?9",
+        id,
+        imageKey,
+      ),
+    ]);
+    if (!updated?.meta.changes) throw new AppError(409, "アイテムの画像がほかの操作で変わったため、置き換えなかった。もう一度試す");
+    const previousImageRemoved = await this.removeUnusedImage(before, { backupFirst: true });
+    return { itemId: id, imageKey, previousImageKey: before, unchanged: false, previousImageRemoved };
+  }
+
   // アイテムが持ち主の写真（items/）を消す。ただし、取り込んだ商品画像（product_images が持ち主）と、
-  // ほかのアイテムがまだ使っている画像は消さない（同じ商品画像を複数のアイテムで使うことがあるため）
-  private async removeUnusedImage(key: string | null): Promise<void> {
-    if (!key) return;
+  // ほかのアイテムがまだ使っている画像は消さない（同じ商品画像を複数のアイテムで使うことがあるため）。
+  // backupFirst のときは、消す前に自動バックアップの置き場所（backups/images/）に写す。写せなければ消さない。
+  // 消したら true を返す
+  private async removeUnusedImage(key: string | null, { backupFirst = false }: { backupFirst?: boolean } = {}): Promise<boolean> {
+    if (!key || !key.startsWith(`${IMAGE_PREFIX.item}/`)) return false;
     const used = await this.db
       .prepare(
         `SELECT EXISTS (SELECT 1 FROM product_images WHERE image_key = ?1)
@@ -120,8 +169,25 @@ export class ItemService {
       )
       .bind(key)
       .first<{ used: number }>();
-    if (used?.used) return;
+    if (used?.used) return false;
+    if (backupFirst && !(await this.copyToBackup(key))) return false;
     await this.store.removeOwned(IMAGE_PREFIX.item, [key]);
+    return true;
+  }
+
+  // 画像を自動バックアップの置き場所に写す（すでにあれば写さない）。元の画像が無い・写せないときは false
+  private async copyToBackup(key: string): Promise<boolean> {
+    const target = `${AUTO_BACKUP_IMAGE_PREFIX}${key}`;
+    try {
+      if (await this.images.head(target)) return true;
+      const source = await this.images.get(key);
+      if (!source) return false;
+      await this.images.put(target, source.body, { httpMetadata: source.httpMetadata });
+      return true;
+    } catch (e) {
+      console.error("前の画像を控えに写せなかったため、消さずに残す", key, e);
+      return false;
+    }
   }
 
   private async imageKeyOf(id: string): Promise<string | null> {
@@ -151,7 +217,10 @@ export class ItemService {
                AND EXISTS (SELECT 1 FROM slots o WHERE o.look_id = slots.look_id AND o.item_id != ?1)`,
           )
           .bind(id),
+        // 着た記録からも外す。アイテムもコーデも無くなった記録は消す
+        this.db.prepare("DELETE FROM wear_items WHERE item_id = ?1").bind(id),
         this.db.prepare("DELETE FROM items WHERE id = ?1").bind(id),
+        this.db.prepare(DELETE_EMPTY_WEARS_SQL),
       ]);
       await this.removeUnusedImage(row.image_key);
       return {

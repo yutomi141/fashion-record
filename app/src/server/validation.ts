@@ -5,12 +5,14 @@ import {
   type ItemInput,
   type ItemsDraftPayload,
   LIMITS,
+  type LogWearInput,
   type LookDraftPayload,
   type LookUpdateInput,
   type NewLookInput,
   PRODUCT_IMAGE_KEY,
   SEASONS,
 } from "../shared/domain";
+import { isCalendarDate } from "../shared/dates";
 import { mergeTags, tagKey } from "../shared/tags";
 import { AppError } from "./errors";
 
@@ -29,6 +31,15 @@ const requiredText = (max: number, label: string, emptyMessage: string) =>
     .trim()
     .min(1, emptyMessage)
     .max(max, `${label}は ${max} 文字までにする`);
+
+// メモ（コーデの着方・アイテムのサイズ感）。省くと undefined（今のまま）、null か空なら null（消す）
+const noteSchema = z
+  .string({ error: "メモは文字で入れる" })
+  .trim()
+  .max(LIMITS.note, `メモは ${LIMITS.note} 文字までにする`)
+  .nullable()
+  .optional()
+  .transform((v) => (v === undefined ? undefined : v ? v : null));
 
 const httpsUrl = z
   .string({ error: "URL は文字で入れる" })
@@ -233,6 +244,8 @@ export const lookUpdateSchema = z.object({
   itemIds: itemIdsSchema,
   // 省くと今のタグのまま
   tags: tagsSchema.optional(),
+  // 着方のメモ。省くと今のメモのまま
+  note: noteSchema,
 }) satisfies z.ZodType<LookUpdateInput, unknown>;
 
 // 一覧・検索のタグの指定。照合用の値（tagKey）にそろえて返す。空なら指定なし
@@ -248,7 +261,8 @@ export type ParsedNewLook = z.output<typeof newLookSchema>;
 export type ParsedLookUpdate = z.output<typeof lookUpdateSchema>;
 
 // アイテムの更新。所有はここでは変えない（所有の切り替えの API で代用の解除と一緒に変える）
-export const itemUpdateSchema = z.object(itemFields);
+// メモは、省くと今のメモのまま（作成では無し）
+export const itemUpdateSchema = z.object({ ...itemFields, note: noteSchema });
 export const newItemInputSchema = itemUpdateSchema.extend({
   owned: z.boolean({ error: "所有かどうかは true か false で指定する" }).optional().default(false),
 }) satisfies z.ZodType<ItemInput, unknown>;
@@ -266,9 +280,35 @@ export const substituteSchema = z.object({ itemId: z.string({ error: "代用に�
 export const wornOnSchema = z
   .string({ error: "日付は YYYY-MM-DD の形で入れる" })
   .trim()
-  .refine((v) => v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v)), "日付は YYYY-MM-DD の形で入れる")
+  .refine((v) => v === "" || isCalendarDate(v), "日付は YYYY-MM-DD の形で入れる")
   .nullish()
   .transform((v) => (v ? v : null));
+
+// 着た日（必須）。YYYY-MM-DD の実在する日付。未来かどうかは、着た記録の処理で確かめる
+export const wearDateSchema = z
+  .string({ error: "日付は YYYY-MM-DD の形で入れる" })
+  .trim()
+  .refine((v) => isCalendarDate(v), "日付は YYYY-MM-DD の形で入れる");
+
+// 本人の着た記録の追加。日付を省くと日本時間の今日
+export const logWearSchema = z.object({ wornOn: wearDateSchema.optional() }) satisfies z.ZodType<LogWearInput, unknown>;
+
+// 着た写真の日付の変更。null か空で日付を外す
+export const wornDateSchema = z.object({ wornOn: wornOnSchema });
+
+// 本人が 2 枚の未整理を 1 件にまとめる。infoInboxId は、アカウント名などが写った情報用の 1 枚
+export const mergeInboxSchema = z.object({
+  infoInboxId: z.string({ error: "まとめる未整理を選ぶ" }).trim().min(1, "まとめる未整理を選ぶ").max(64, "まとめる未整理の指定が正しくない"),
+});
+
+// 季節をまたぐコーデの検索の言葉
+export const LOOK_SEARCH_QUERY_MAX = 40;
+export function parseLookSearchQuery(raw: string | undefined): string {
+  const q = (raw ?? "").trim();
+  if (q === "") throw new AppError(400, "探す言葉を入れる");
+  if (q.length > LOOK_SEARCH_QUERY_MAX) throw new AppError(400, `探す言葉は ${LOOK_SEARCH_QUERY_MAX} 文字までにする`);
+  return q;
+}
 
 // 検証に通らなければ、最初の理由を 400 で返す
 export function parseWith<S extends z.ZodType>(schema: S, body: unknown): z.output<S> {

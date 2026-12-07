@@ -1,4 +1,5 @@
 import type { AutoBackupStatus, BackupData, RestoreResponse } from "../../shared/backup";
+import { jstDate } from "../../shared/dates";
 import { AppError, notFound } from "../errors";
 import { BackupService } from "./backupService";
 
@@ -10,11 +11,10 @@ export const AUTO_BACKUP_DATA_PREFIX = "backups/data/";
 export const AUTO_BACKUP_IMAGE_PREFIX = "backups/images/";
 // 残す日数（古いものから消す）
 export const AUTO_BACKUP_KEEP = 30;
-// 日付は日本時間で付ける
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
-export const autoBackupDate = (now: Date): string => new Date(now.getTime() + JST_OFFSET_MS).toISOString().slice(0, 10);
+// 日付は日本時間で付ける
+export const autoBackupDate = (now: Date): string => jstDate(now);
 
 export class AutoBackupService {
   constructor(

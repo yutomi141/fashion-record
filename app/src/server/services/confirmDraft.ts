@@ -9,6 +9,7 @@ import {
   firstIssue,
   safeParseDraftPayload,
 } from "../validation";
+import { activityStatement } from "./activityLog";
 import { type DraftRow, type InboxService, REFRESH_INBOX_SQL } from "./inboxService";
 import { insertTagStatements } from "./lookTags";
 
@@ -100,6 +101,8 @@ export class ConfirmDraft {
     // 登録案の中で先に出た新しいアイテムとも照合する（同じ商品を 2 回書いた場合に 2 つ作らない）
     const created: (MatchTarget & { image_key: null })[] = [];
     const ownedIds = new Set<string>();
+    // 作成したアイテムと、既存のものを使ったアイテム（操作の記録に残す）
+    const touchedIds = new Set<string>();
     let reused = 0;
 
     payload.items.forEach((item, index) => {
@@ -108,6 +111,7 @@ export class ConfirmDraft {
       const existing = findSameItem(item, candidates);
       if (existing) {
         reused += 1;
+        touchedIds.add(existing.id);
         if (existing.image_key === null && picture.key) {
           statements.push(
             this.db
@@ -130,6 +134,7 @@ export class ConfirmDraft {
       }
       const id = crypto.randomUUID();
       created.push({ id, category: item.category, brand: item.brand, name: item.name, color: item.color, image_key: null });
+      touchedIds.add(id);
       if (wantsOwned) ownedIds.add(id);
       statements.push(
         this.db
@@ -157,6 +162,22 @@ export class ConfirmDraft {
       );
     }
 
+    // 確定の前に流し、未確定のときだけ記録する
+    statements.push(
+      activityStatement(
+        this.db,
+        {
+          type: "draft_confirmed",
+          actor: "owner",
+          inboxId: draft.inbox_id,
+          draftId: draft.id,
+          itemIds: [...touchedIds],
+          detail: { kind: "items", created: created.map((c) => c.id), reused: [...touchedIds].filter((id) => !created.some((c) => c.id === id)) },
+        },
+        "EXISTS (SELECT 1 FROM drafts WHERE id = ?8 AND status = 'open')",
+        draft.id,
+      ),
+    );
     const confirmIndex = statements.length;
     statements.push(
       this.db.prepare(`UPDATE drafts SET status = 'confirmed', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1 AND status = 'open'`).bind(draft.id),
@@ -280,6 +301,15 @@ export class ConfirmDraft {
       this.db.prepare(`UPDATE drafts SET status = 'confirmed', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1`).bind(draftId),
       // 未確定の登録案が残っていれば「登録案あり」のまま、無ければ「登録済み」にする
       this.db.prepare(REFRESH_INBOX_SQL).bind(inboxId),
+      activityStatement(this.db, {
+        type: "draft_confirmed",
+        actor: "owner",
+        inboxId,
+        draftId,
+        lookIds: [lookId],
+        itemIds: resolved.map((entry) => entry.id),
+        detail: { kind: "look", created: resolved.filter((entry) => entry.kind === "new").map((entry) => entry.id) },
+      }),
     );
     return statements;
   }

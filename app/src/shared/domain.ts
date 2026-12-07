@@ -44,6 +44,10 @@ export const LIMITS = {
   // タグ 1 つの文字数と、1 つのコーデに付けられるタグの数
   tag: 20,
   tagsPerLook: 10,
+  // メモ（コーデの着方・アイテムのサイズ感など）と、破棄の提案の補足の文字数
+  note: 200,
+  // 着た記録 1 回分のアイテムの数
+  itemsPerWear: 20,
   uploadBytes: 8 * 1024 * 1024,
   imageSide: 10_000,
 } as const;
@@ -128,12 +132,18 @@ export type Item = {
   imageUrl: string | null;
   crop: Rect | null;
   owned: boolean;
+  // サイズ感などのメモ（本人が書く）
+  note: string | null;
 };
 
 // 「服を並べた絵」を組み立てるのに使う、アイテムの一部の項目
 export type PieceItem = Pick<Item, "id" | "category" | "name" | "imageUrl" | "crop" | "owned">;
-// 枠 1 つ分の絵の材料。代用があれば代用の画像を使う（「手持ちのどれか」の枠は、お手本の画像のまま）
-export type SlotPiece = { item: PieceItem; substitute: PieceItem | null };
+// 枠 1 つ分の絵の材料。代用があれば代用の画像を使う（「手持ちのどれか」の枠は、お手本の画像のまま）。
+// anyOwned は「手持ちのどれか」の印。あと1点のコーデで、どの枠が足りないかを見分けるのに使う
+export type SlotPiece = { item: PieceItem; substitute: PieceItem | null; anyOwned: boolean };
+
+// 着た回数（着た日の数）と、最後に着た日（YYYY-MM-DD）
+export type WearStats = { wearCount: number; lastWornOn: string | null };
 
 export type LookSummary = {
   id: string;
@@ -147,7 +157,7 @@ export type LookSummary = {
   pieces: SlotPiece[];
   // タグ（付けた順）
   tags: string[];
-};
+} & WearStats;
 
 // anyOwned は「手持ちのどれか」の印（特定の代用のアイテムを決めずに、手持ちのどれかで合わせる）。
 // 立っているときは substitute は null。代用か「手持ちのどれか」のどちらかがあれば、枠は揃っている
@@ -159,6 +169,8 @@ export type WornPhoto = { id: string; imageUrl: string; wornOn: string | null; c
 export type LookDetail = LookSummary & {
   sourceAccount: string | null;
   sourceUrl: string | null;
+  // 着方のメモ（本人が書く）
+  note: string | null;
   slots: Slot[];
   wornPhotos: WornPhoto[];
 };
@@ -171,6 +183,22 @@ export type Draft = {
   lookId: string | null;
 };
 
+// 未整理の破棄の提案の理由（AI が付ける。破棄するかは本人が決める）
+export const DISCARD_REASONS = ["duplicate", "mistake", "other"] as const;
+export type DiscardReason = (typeof DISCARD_REASONS)[number];
+export const DISCARD_REASON_LABEL: Record<DiscardReason, string> = { duplicate: "重複", mistake: "誤アップロード", other: "その他" };
+export type DiscardSuggestion = { reason: DiscardReason; reasonLabel: string; note: string | null; suggestedAt: string };
+
+// 破棄の提案の列（inbox.discard_*）から、提案を組み立てる。提案が無ければ null
+export function toDiscardSuggestion(row: {
+  discard_reason: DiscardReason | null;
+  discard_note: string | null;
+  discard_suggested_at: string | null;
+}): DiscardSuggestion | null {
+  if (row.discard_reason === null || row.discard_suggested_at === null) return null;
+  return { reason: row.discard_reason, reasonLabel: DISCARD_REASON_LABEL[row.discard_reason], note: row.discard_note, suggestedAt: row.discard_suggested_at };
+}
+
 export type InboxEntry = {
   id: string;
   imageUrl: string | null;
@@ -182,6 +210,8 @@ export type InboxEntry = {
   drafts: Draft[];
   // 同じ投稿の、アカウント名などが写ったもう 1 枚（AI がまとめたもの）。写真と登録案は、この未整理のものを使う
   infoShots: { id: string; imageUrl: string | null }[];
+  // AI の破棄の提案（無ければ null）
+  discardSuggestion: DiscardSuggestion | null;
 };
 
 // タグと、そのタグが付いているコーデの件数。tag は最初に入力された表記
@@ -211,8 +241,9 @@ export const DEFAULT_OWNERSHIP_FILTER: OwnershipFilter = "owned";
 // 「自分で組む」コーデの作成。写真と出どころは持たない
 // tags を省くと、作成ではタグ無し、更新では今のタグのまま
 export type NewLookInput = { title: string; seasons: Season[]; itemIds: string[]; tags?: string[] };
-// コーデの更新。itemIds の並びがそのまま枠の並びになる。残るアイテムの枠は代用を保つ
-export type LookUpdateInput = NewLookInput & { sourceAccount?: string | null; sourceUrl?: string | null };
+// コーデの更新。itemIds の並びがそのまま枠の並びになる。残るアイテムの枠は代用を保つ。
+// note（着方のメモ）を省くと今のメモのまま、null か空で消す
+export type LookUpdateInput = NewLookInput & { sourceAccount?: string | null; sourceUrl?: string | null; note?: string | null };
 
 // アイテムの作成・更新。所有は作成のときだけ受け付け、更新では所有の切り替えの API を使う
 export type ItemInput = {
@@ -225,13 +256,26 @@ export type ItemInput = {
   price?: number | null;
   productUrl?: string | null;
   owned?: boolean;
+  // サイズ感などのメモ。更新で省くと今のメモのまま、null か空で消す
+  note?: string | null;
 };
 
 // 一覧のアイテム。lookCount は、お手本か代用として使っているコーデの件数（同じコーデは 1 回）
-export type ItemSummary = Item & { lookCount: number };
+export type ItemSummary = Item & { lookCount: number } & WearStats;
 export type ItemsResponse = { items: ItemSummary[] };
 // 詳細のアイテム。お手本・代用として使われている枠の数は、削除できるかの判断に使う
-export type ItemDetail = Item & { looks: LookSummary[]; modelSlotCount: number; substituteSlotCount: number };
+// sourcePosts は、このアイテムをお手本か代用として使っていて、元の投稿の URL があるコーデ（同じコーデは 1 回、新しい順）。
+// 画面の「元の投稿を開く」に使う
+export type SourcePost = { lookId: string; title: string; sourceUrl: string };
+export type ItemDetail = Item & { looks: LookSummary[]; modelSlotCount: number; substituteSlotCount: number; sourcePosts: SourcePost[] } & WearStats;
+
+// アイテムの画像の出どころ。
+// - product: 取り込んだ商品画像（product_images に記録がある）
+// - post: 投稿のスクショ（inbox/）の切り抜き。商品画像に置き換える候補
+// - owner: 本人がアップロードした写真（items/ で、商品画像の記録に無い）
+// - none: 画像が無い
+export const IMAGE_SOURCES = ["product", "post", "owner", "none"] as const;
+export type ImageSource = (typeof IMAGE_SOURCES)[number];
 // 所有の切り替え・削除で、解除した代用の数
 export type OwnedResponse = { item: Item; clearedSubstitutes: number };
 // promotedSubstitutes は、お手本として入っていた枠のうち、代用をお手本に繰り上げて残した枠の数。
@@ -244,6 +288,15 @@ export type DeleteItemResponse = { ok: true; clearedSubstitutes: number; promote
 export type SlotRemovalPreview = { deletesItem: boolean; lastSlot: boolean };
 // 枠を外した結果。itemDeleted は、お手本のアイテムも一緒に削除したか
 export type RemoveSlotResponse = { ok: true; itemDeleted: boolean };
+
+// コーデの検索（季節をまたぐ）の結果。新しい順
+export type LookSearchResponse = { looks: LookSummary[] };
+
+// 着た記録の追加の結果。alreadyLogged は、同じ日の同じ記録がすでにあり、そこに足したこと
+export type WearItem = { id: string; category: Category; brand: string | null; name: string };
+export type LogWearResponse = { wearId: string; alreadyLogged: boolean; items: WearItem[] };
+// 着た記録の追加（本人）。wornOn を省くと日本時間の今日
+export type LogWearInput = { wornOn?: string };
 
 export type ApiKeySummary = { id: string; name: string; createdAt: string; revokedAt: string | null };
 export type GrantSummary = { id: string; name: string; redirectUri: string | null; createdAt: string };

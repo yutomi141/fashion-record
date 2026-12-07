@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { type ConnectionsResponse, IMAGE_KEY } from "../shared/domain";
 import { OWNER_ID, ownerGuard } from "./access";
 import { AppError, notFound } from "./errors";
-import { readForm, readJson } from "./http";
+import { readForm, readJson, readOptionalJson } from "./http";
 import { AUTHORIZE_PATH, MCP_PATH, authorizeRoutes, publicOrigin } from "./oauth";
 import { backupRoutes } from "./routes/backup";
 import { itemRoutes } from "./routes/items";
@@ -13,24 +13,14 @@ import { ApiKeyService } from "./services/apiKeyService";
 import { ConfirmDraft } from "./services/confirmDraft";
 import { InboxService } from "./services/inboxService";
 import { SHARED_IMAGE_PATH, usableSecret, verifySharedImage } from "./services/sharedImageUrl";
-import { confirmDraftSchema, parseDraftPayload, parseWith } from "./validation";
+import { WearService } from "./services/wearService";
+import { confirmDraftSchema, mergeInboxSchema, parseDraftPayload, parseWith } from "./validation";
 
 const IMAGE_CACHE = "private, max-age=86400";
 
 const app = new Hono<{ Bindings: Env }>();
 
 const inboxService = (env: Env) => new InboxService(env.DB, env.IMAGES);
-
-// 本文を省ける要求の JSON を読む。空なら空のオブジェクトとして扱う
-async function readOptionalJson(req: Request): Promise<unknown> {
-  const text = await req.text();
-  if (text.trim() === "") return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new AppError(400, "送られた内容を読み取れない");
-  }
-}
 
 // 画面用の API・画像・OAuth の認可画面は、本人だけが使える
 app.use("/api/*", ownerGuard);
@@ -100,6 +90,20 @@ app.post("/api/inbox/:id/separate", async (c) => {
   return c.json({ ok: true });
 });
 
+// 本人が 2 枚を 1 件にまとめる。:id は写真として使う未整理、本文の infoInboxId はアカウント名などが写った 1 枚。
+// まとめた 1 枚の未確定の登録案は破棄する
+app.post("/api/inbox/:id/merge", async (c) => {
+  const { infoInboxId } = parseWith(mergeInboxSchema, await readJson(c.req.raw));
+  await inboxService(c.env).merge(c.req.param("id"), infoInboxId);
+  return c.json({ ok: true });
+});
+
+// AI の破棄の提案を取り下げる（本人が残すと決めた）
+app.delete("/api/inbox/:id/discard-suggestion", async (c) => {
+  await inboxService(c.env).clearDiscardSuggestion(c.req.param("id"));
+  return c.json({ ok: true });
+});
+
 app.post("/api/drafts/:id/discard", async (c) => {
   await inboxService(c.env).discardDraft(c.req.param("id"));
   return c.json({ ok: true });
@@ -123,6 +127,12 @@ app.route("/api/looks", lookRoutes);
 app.route("/api/items", itemRoutes);
 app.route("/api/slots", slotRoutes);
 app.route("/api/tags", tagRoutes);
+
+// 着た記録の削除（追加はコーデの API の POST /api/looks/:id/wears）
+app.delete("/api/wears/:id", async (c) => {
+  await new WearService(c.env.DB).delete(c.req.param("id"));
+  return c.json({ ok: true });
+});
 // ── 書き出しと復元 ──
 app.route("/api/backup", backupRoutes);
 

@@ -13,7 +13,8 @@ import {
   type RestoreResponse,
   countBackup,
 } from "../../shared/backup";
-import { CATEGORIES, IMAGE_KEY, IMAGE_PREFIX, INBOX_STATUSES, LIMITS, SEASONS, UPLOAD_TYPES } from "../../shared/domain";
+import { isCalendarDate } from "../../shared/dates";
+import { CATEGORIES, DISCARD_REASONS, IMAGE_KEY, IMAGE_PREFIX, INBOX_STATUSES, LIMITS, SEASONS, UPLOAD_TYPES } from "../../shared/domain";
 import { AppError } from "../errors";
 import { firstIssue } from "../validation";
 import { ImageStore } from "./imageStore";
@@ -26,15 +27,17 @@ import { ImageStore } from "./imageStore";
 
 // テーブルごとの列。書き出しと復元はこの列だけを扱う
 const COLUMNS: Record<BackupTable, readonly string[]> = {
-  items: ["id", "category", "subcategory", "brand", "name", "color", "size", "price", "product_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "owned", "created_at"],
-  inbox: ["id", "image_key", "width", "height", "status", "version", "created_at", "merged_into"],
+  items: ["id", "category", "subcategory", "brand", "name", "color", "size", "price", "product_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "owned", "created_at", "note"],
+  inbox: ["id", "image_key", "width", "height", "status", "version", "created_at", "merged_into", "discard_reason", "discard_note", "discard_suggested_at"],
   drafts: ["id", "inbox_id", "payload", "status", "edited_by_owner", "created_at", "updated_at"],
-  looks: ["id", "title", "source_account", "source_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "draft_id", "created_at"],
+  looks: ["id", "title", "source_account", "source_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "draft_id", "created_at", "note"],
   look_seasons: ["look_id", "season"],
   look_tags: ["look_id", "tag_key", "label", "position"],
   slots: ["id", "look_id", "item_id", "substitute_item_id", "position", "any_owned"],
   worn_photos: ["id", "look_id", "image_key", "worn_on", "created_at"],
   product_images: ["url", "image_key", "image_url", "content_type", "bytes", "created_at"],
+  wears: ["id", "worn_on", "look_id", "note", "actor", "created_at"],
+  wear_items: ["wear_id", "item_id"],
 };
 
 // ── 行の検証。テーブルの制約と同じ範囲を、書き換えの前に確かめる ──
@@ -71,8 +74,10 @@ const ROW_SCHEMAS = {
     crop_h: num.nullable(),
     owned: flag,
     created_at: timestamp,
+    // メモ（後から足した列）。無い前のファイルはメモ無し
+    note: optText.default(null),
   }),
-  // merged_into の無い前のファイルは、まとめていない未整理として戻す
+  // merged_into の無い前のファイルは、まとめていない未整理として戻す。破棄の提案の列（後から足した列）も、無ければ提案無し
   inbox: z.strictObject({
     id,
     image_key: optImageKey,
@@ -82,6 +87,9 @@ const ROW_SCHEMAS = {
     version: int,
     created_at: timestamp,
     merged_into: id.nullable().default(null),
+    discard_reason: z.enum(DISCARD_REASONS).nullable().default(null),
+    discard_note: optText.default(null),
+    discard_suggested_at: timestamp.nullable().default(null),
   }),
   drafts: z.strictObject({
     id,
@@ -104,6 +112,7 @@ const ROW_SCHEMAS = {
     crop_h: num,
     draft_id: id.nullable(),
     created_at: timestamp,
+    note: optText.default(null),
   }),
   look_seasons: z.strictObject({ look_id: id, season: z.enum(SEASONS) }),
   look_tags: z.strictObject({ look_id: id, tag_key: text.min(1), label: text.min(1), position: int }),
@@ -120,13 +129,30 @@ const ROW_SCHEMAS = {
     bytes: int.min(0),
     created_at: timestamp,
   }),
+  // 着た記録（後から足したテーブル）。無い前のファイルは、空のテーブルとして扱う
+  wears: z.strictObject({
+    id,
+    worn_on: z.string().refine(isCalendarDate, "着た日の形が正しくない"),
+    look_id: id.nullable(),
+    note: optText,
+    actor: z.enum(["owner", "agent"]),
+    created_at: timestamp,
+  }),
+  wear_items: z.strictObject({ wear_id: id, item_id: id }),
 } satisfies Record<BackupTable, z.ZodType>;
+
+// 後から足したテーブル。無い前のファイルは、空のテーブルとして読む
+const ADDED_TABLES: ReadonlySet<BackupTable> = new Set(["wears", "wear_items"]);
 
 const backupSchema = z.object({
   format: z.literal(BACKUP_FORMAT, { error: "ふくログの書き出しのファイルではない" }),
   version: z.number(),
   exportedAt: z.string().max(40),
-  tables: z.object(Object.fromEntries(BACKUP_TABLES.map((table) => [table, z.array(z.unknown())])) as Record<BackupTable, z.ZodArray<z.ZodUnknown>>),
+  tables: z.object(
+    Object.fromEntries(
+      BACKUP_TABLES.map((table): [BackupTable, z.ZodType<unknown[]>] => [table, ADDED_TABLES.has(table) ? z.array(z.unknown()).default([]) : z.array(z.unknown())]),
+    ) as Record<BackupTable, z.ZodType<unknown[]>>,
+  ),
   images: z.array(
     z.strictObject({
       key: imageKey,
@@ -149,6 +175,8 @@ const TABLE_LABEL: Record<BackupTable, string> = {
   slots: "枠",
   worn_photos: "着た写真",
   product_images: "商品画像の記録",
+  wears: "着た記録",
+  wear_items: "着た記録のアイテム",
 };
 
 // 送られた内容を検証する。形式の版・行の形・行どうしの参照・画像の一覧を確かめ、通らなければ理由の文で 400
@@ -164,7 +192,7 @@ export function validateBackup(body: unknown): ValidBackup {
 
   const tables = {} as Record<BackupTable, Record<string, unknown>[]>;
   for (const table of BACKUP_TABLES) {
-    tables[table] = parsed.data.tables[table].map((row, index) => {
+    tables[table] = (parsed.data.tables[table] as unknown[]).map((row, index) => {
       const result = ROW_SCHEMAS[table].safeParse(row);
       if (!result.success) throw new AppError(400, `${TABLE_LABEL[table]}の ${index + 1} 件目が正しくない: ${firstIssue(result.error)}`);
       return result.data as Record<string, unknown>;
@@ -196,6 +224,14 @@ function checkReferences(data: ValidBackup): void {
   requireUnique(t.slots, (r) => String(r.id), "枠の ID");
   requireUnique(t.worn_photos, (r) => String(r.id), "着た写真の ID");
   requireUnique(t.product_images, (r) => String(r.url), "商品画像の記録の URL");
+  requireUnique(t.wears, (r) => String(r.id), "着た記録の ID");
+  requireUnique(t.wear_items, (r) => `${String(r.wear_id)}\n${String(r.item_id)}`, "着た記録のアイテム");
+  // 同じ日に同じコーデの着た記録は 1 つだけ
+  requireUnique(
+    t.wears.filter((r) => r.look_id !== null),
+    (r) => `${String(r.look_id)}\n${String(r.worn_on)}`,
+    "同じ日の同じコーデの着た記録",
+  );
   requireUnique(t.product_images, (r) => String(r.image_key), "商品画像の記録の画像");
   requireUnique(t.look_seasons, (r) => `${String(r.look_id)}\n${String(r.season)}`, "コーデの季節");
   requireUnique(t.look_tags, (r) => `${String(r.look_id)}\n${String(r.tag_key)}`, "コーデのタグ");
@@ -223,6 +259,9 @@ function checkReferences(data: ValidBackup): void {
   if (t.slots.some((r) => !items.has(String(r.item_id)) || (r.substitute_item_id !== null && !items.has(String(r.substitute_item_id))))) {
     throw broken("枠");
   }
+  if (t.wears.some((r) => r.look_id !== null && !looks.has(String(r.look_id)))) throw broken(TABLE_LABEL.wears);
+  const wears = idsOf(t.wears);
+  if (t.wear_items.some((r) => !wears.has(String(r.wear_id)) || !items.has(String(r.item_id)))) throw broken(TABLE_LABEL.wear_items);
 
   requireUnique(
     data.images.map((image) => ({ key: image.key })),
@@ -343,6 +382,8 @@ export class BackupService {
       // 参照する側から消す
       for (const table of [...BACKUP_TABLES].reverse()) statements.push(this.db.prepare(`DELETE FROM ${table}`));
     }
+    // 操作の記録は、戻したデータと合わなくなるので消す（空のデータベースへの復元でも、残っていれば消す）
+    statements.push(this.db.prepare("DELETE FROM activity"));
     for (const table of BACKUP_TABLES) statements.push(...this.insertStatements(table, data.tables[table]));
     try {
       await this.db.batch(statements);

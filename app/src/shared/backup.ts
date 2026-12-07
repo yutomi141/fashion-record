@@ -13,7 +13,10 @@ export const backupImageEntry = (key: string): string => `${BACKUP_IMAGE_DIR}${k
 
 // 書き出すテーブル。参照される側が先になる順（この順に入れると外部キーの制約に当たらない）。
 // API キー（api_keys）は含めない。OAuth の登録と認可は KV にあり、これも含めない
-export const BACKUP_TABLES = ["items", "inbox", "drafts", "looks", "look_seasons", "look_tags", "slots", "worn_photos", "product_images"] as const;
+// 操作の記録（activity）はログなので含めない（復元したら消す）
+export const BACKUP_TABLES = [
+  "items", "inbox", "drafts", "looks", "look_seasons", "look_tags", "slots", "worn_photos", "product_images", "wears", "wear_items",
+] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 
 export type BackupRow = Record<string, unknown>;

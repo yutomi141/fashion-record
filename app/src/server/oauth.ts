@@ -10,7 +10,7 @@ import { mcpHandler } from "./mcp/handler";
 import { ApiKeyService } from "./services/apiKeyService";
 
 // AI 向けの認証。
-// - OAuth 2.0（認可コード、PKCE の S256、動的クライアント登録）は Claude が使う
+// - OAuth 2.0（認可コード、PKCE の S256、動的クライアント登録）は Claude と ChatGPT が使う
 // - API キー（Bearer）は Muse が使う
 // どちらも /mcp に届く前に、ここで検証する
 
@@ -26,6 +26,16 @@ export const ALLOWED_REDIRECT_URIS: readonly string[] = [
   "https://claude.com/api/mcp/auth_callback",
   "https://agent.meta.ai/api/hatch/oauth/callback",
 ];
+
+// ChatGPT の接続（アプリ）の返し先。固定の 1 つと、接続ごとの ID が付くもの。
+// ID は英数字・_・- の 1〜128 文字だけを認め、ほかの組み立て（別のホスト・クエリ・フラグメント・..）は通さない
+const CHATGPT_STABLE_REDIRECT_URI = "https://chatgpt.com/connector_platform_oauth_redirect";
+const CHATGPT_CALLBACK_REDIRECT_URI = /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/;
+
+// 認可の結果を返してよい先か。文字列のまま比べる（URL として読み直すと、表記の違いで通ってしまうおそれがあるため）
+export function isAllowedRedirectUri(uri: string): boolean {
+  return ALLOWED_REDIRECT_URIS.includes(uri) || uri === CHATGPT_STABLE_REDIRECT_URI || CHATGPT_CALLBACK_REDIRECT_URI.test(uri);
+}
 
 export const publicOrigin = (request: Request, env: Env): string => env.PUBLIC_ORIGIN ?? new URL(request.url).origin;
 
@@ -45,7 +55,7 @@ function options(origin: string, defaultHandler: OAuthProviderOptions<Env>["defa
     // 動的クライアント登録は、認めた返し先だけを登録できる
     clientRegistrationCallback: async ({ clientMetadata }) => {
       const uris = clientMetadata.redirect_uris;
-      const allowed = Array.isArray(uris) && uris.length > 0 && uris.every((uri) => typeof uri === "string" && ALLOWED_REDIRECT_URIS.includes(uri));
+      const allowed = Array.isArray(uris) && uris.length > 0 && uris.every((uri) => typeof uri === "string" && isAllowedRedirectUri(uri));
       if (!allowed) {
         return { code: "invalid_redirect_uri", description: "この redirect_uri は登録できない", status: 400 };
       }
@@ -96,7 +106,7 @@ function consentPage(details: ConsentDescription, handle: string): string {
   return page(
     "ふくログへの接続を許可",
     `<h1>「${name}」に、ふくログへの接続を許可する？</h1>
-     <p>許可すると、このアプリは未整理の画像の取得、登録案の保存、コーデとアイテムの検索ができる。削除と、所有の変更はできない。</p>
+     <p>許可すると、このアプリは未整理の画像の取得、登録案の保存、コーデとアイテムの検索、コーデへのタグ付け、着た記録の追加、アイテムの画像の差し替え、未整理の破棄の提案ができる。削除と、所有の変更と、登録案の確定はできない。</p>
      <p>アプリの名前はアプリ自身が名乗ったもので、確認されていない。接続の結果は次の宛先に送られる。</p>
      <p class="to"><strong>${escapeHtml(details.redirectHost)}</strong><br>${escapeHtml(details.redirectUri)}</p>
      <form method="post">
@@ -130,7 +140,7 @@ authorizeRoutes.get("/", async (c) => {
   try {
     const oauth = c.env.OAUTH_PROVIDER;
     const request = await oauth.parseAuthRequest(c.req.raw);
-    if (!ALLOWED_REDIRECT_URIS.includes(request.redirectUri)) return errorPage("この返し先は、ふくログでは認めていない。");
+    if (!isAllowedRedirectUri(request.redirectUri)) return errorPage("この返し先は、ふくログでは認めていない。");
     const details = await oauth.describeConsent(request);
     const consent = await oauth.beginConsent(request);
     consent.headers.set("Content-Type", "text/html; charset=utf-8");
@@ -150,7 +160,7 @@ authorizeRoutes.post("/", async (c) => {
       return new Response(null, { status: 302, headers: denied.headers });
     }
     const approved = await oauth.approveConsent(c.req.raw, handle, { scope: SCOPES });
-    if (!ALLOWED_REDIRECT_URIS.includes(approved.request.redirectUri)) return errorPage("この返し先は、ふくログでは認めていない。");
+    if (!isAllowedRedirectUri(approved.request.redirectUri)) return errorPage("この返し先は、ふくログでは認めていない。");
     const client = await oauth.lookupClient(approved.request.clientId);
     const { redirectTo } = await oauth.completeAuthorization({
       request: approved.request,

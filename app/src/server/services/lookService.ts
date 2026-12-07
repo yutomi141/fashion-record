@@ -1,9 +1,15 @@
 import { CATEGORIES, type Category, FULL_RECT, IMAGE_PREFIX, LIMITS, type Rect, type Season, imageUrl } from "../../shared/domain";
+import { mergeTags, tagKey } from "../../shared/tags";
 import { AppError, notFound } from "../errors";
 import { isForeignKeyError } from "../http";
 import type { ParsedLookUpdate, ParsedNewLook } from "../validation";
+import { type Actor, activityStatement } from "./activityLog";
 import { ImageStore } from "./imageStore";
 import { insertTagStatements, replaceTagStatements } from "./lookTags";
+import { DELETE_EMPTY_WEARS_SQL } from "./wearService";
+
+// タグの付け外しの結果。changed は、タグが実際に変わったか
+export type TagChangeResult = { lookId: string; tags: string[]; changed: boolean };
 
 const MISSING_ITEMS = "選んだアイテムの中に、見つからないものがある。選び直してから保存する";
 const ALREADY_IN_LOOK = "このアイテムは、もうこのコーデに入っている（お手本か代用として）";
@@ -32,12 +38,13 @@ export class LookService {
           .prepare("INSERT INTO slots (id, look_id, item_id, position) VALUES (?1, ?2, ?3, ?4)")
           .bind(crypto.randomUUID(), id, itemId, position),
       ),
+      activityStatement(this.db, { type: "look_created", actor: "owner", lookIds: [id], itemIds: input.itemIds }),
     ];
     await this.runBatch(statements);
     return { id };
   }
 
-  // 名前・季節・出どころ・枠の並び・タグを置き換える。タグを省いたら今のタグのまま。
+  // 名前・季節・出どころ・枠の並び・タグ・メモを置き換える。タグとメモは、省いたら今のまま。
   // 枠はアイテムで対応づけ、残るアイテムの枠はそのまま使う（代用を保つ）。外したアイテムの枠は消し、足したアイテムの枠を作る
   async update(id: string, input: ParsedLookUpdate): Promise<void> {
     await this.assertLookExists(id);
@@ -45,8 +52,8 @@ export class LookService {
     const itemIdsJson = JSON.stringify(input.itemIds);
     const statements = [
       this.db
-        .prepare("UPDATE looks SET title = ?2, source_account = ?3, source_url = ?4 WHERE id = ?1")
-        .bind(id, input.title, input.sourceAccount, input.sourceUrl),
+        .prepare("UPDATE looks SET title = ?2, source_account = ?3, source_url = ?4, note = CASE WHEN ?6 = 1 THEN ?5 ELSE note END WHERE id = ?1")
+        .bind(id, input.title, input.sourceAccount, input.sourceUrl, input.note ?? null, input.note === undefined ? 0 : 1),
       this.db.prepare("DELETE FROM look_seasons WHERE look_id = ?1").bind(id),
       ...this.seasonStatements(id, input.seasons),
       ...(input.tags === undefined ? [] : replaceTagStatements(this.db, id, input.tags)),
@@ -105,6 +112,7 @@ export class LookService {
   }
 
   // コーデと、その枠・季節・タグ・着た写真の行を消す。アイテムは消さない。
+  // 着た記録は残し、コーデとのつながりだけを外す（アイテムの無い記録は消す）。
   // 登録案から作ったコーデは、元の登録案を「破棄」にする（「この内容で登録」が再び出ないように）。
   // 未整理の状態は、残りの登録案から決め直す。どれも同じ batch で行う。
   // 行を消せたら、着た写真と、コーデが持ち主の写真（looks/）を消す。未整理のスクショ（inbox/）は未整理の行が持ち主なので消さない
@@ -134,6 +142,8 @@ export class LookService {
         )
         .bind(id),
       this.db.prepare("DELETE FROM worn_photos WHERE look_id = ?1").bind(id),
+      this.db.prepare("UPDATE wears SET look_id = NULL WHERE look_id = ?1").bind(id),
+      this.db.prepare(DELETE_EMPTY_WEARS_SQL),
       this.db.prepare("DELETE FROM slots WHERE look_id = ?1").bind(id),
       this.db.prepare("DELETE FROM look_seasons WHERE look_id = ?1").bind(id),
       this.db.prepare("DELETE FROM look_tags WHERE look_id = ?1").bind(id),
@@ -141,6 +151,34 @@ export class LookService {
     ]);
     await this.store.removeOwned(IMAGE_PREFIX.worn, wornKeys);
     await this.store.removeOwned(IMAGE_PREFIX.look, [look.image_key]);
+  }
+
+  // タグを足し外しする（AI の set_look_tags）。今のタグは、外すと指定したもの以外は残す。
+  // 表記の違うだけの同じタグは同じものとみなし、すでにあるタグを足しても、無いタグを外しても何もしない。
+  // 上限を超えるなら何も変えずに断る。変わったときだけ、変更と同じ batch で記録を残す
+  async changeTags(id: string, change: { add: readonly string[]; remove: readonly string[] }, actor: Actor): Promise<TagChangeResult> {
+    await this.assertLookExists(id);
+    const { results } = await this.db
+      .prepare("SELECT label FROM look_tags WHERE look_id = ?1 ORDER BY position")
+      .bind(id)
+      .all<{ label: string }>();
+    const current = results.map((row) => row.label);
+    const removeKeys = new Set(change.remove.map(tagKey));
+    const both = change.add.find((label) => removeKeys.has(tagKey(label)));
+    if (both !== undefined) throw new AppError(400, `同じタグ「${both}」を、足すと外すの両方に入れている。どちらか一方にする`);
+    const next = mergeTags([...current.filter((label) => !removeKeys.has(tagKey(label))), ...change.add]);
+    if (next.length > LIMITS.tagsPerLook) {
+      throw new AppError(409, `タグは 1 つのコーデに ${LIMITS.tagsPerLook} 個までにする（変えると ${next.length} 個になる）。先にほかのタグを外す`);
+    }
+    const changed = next.length !== current.length || next.some((label, i) => label !== current[i]);
+    if (!changed) return { lookId: id, tags: current, changed: false };
+    const added = next.filter((label) => !current.some((c) => tagKey(c) === tagKey(label)));
+    const removed = current.filter((label) => !next.some((n) => tagKey(n) === tagKey(label)));
+    await this.runBatch([
+      ...replaceTagStatements(this.db, id, next),
+      activityStatement(this.db, { type: "look_tags_changed", actor, lookIds: [id], detail: { added, removed, tags: next } }),
+    ]);
+    return { lookId: id, tags: next, changed: true };
   }
 
   // 写真を置き換える（「自分で組む」コーデの写真など）。写真全体を使うので、切り抜き範囲は全体に戻す

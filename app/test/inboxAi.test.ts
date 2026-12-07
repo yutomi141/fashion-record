@@ -174,24 +174,44 @@ describe("登録案の破棄と未整理の破棄", () => {
 });
 
 describe("AI 向けのツールの一覧と引数", () => {
-  it("6 つのツールが出て、どれも入力スキーマを持つ", async () => {
+  it("13 のツールが出て、どれも入力スキーマと注釈を持つ", async () => {
     const key = await apiKey();
     const res = await SELF.fetch(`${BASE}/mcp`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${key}` },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
     });
-    const tools = ((await res.json()) as RpcResponse).result?.tools as { name: string; description: string; inputSchema: { type: string; properties: object } }[];
+    type Annotations = { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean };
+    const tools = ((await res.json()) as RpcResponse).result?.tools as {
+      name: string;
+      description: string;
+      inputSchema: { type: string; properties: object };
+      annotations: Annotations;
+    }[];
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ["get_inbox_image", "import_product_image", "list_inbox", "save_drafts", "search_items", "search_looks"].sort(),
+      [
+        "get_drafts", "get_inbox_image", "import_product_image", "list_activity", "list_inbox", "log_wear", "replace_item_image",
+        "save_drafts", "search_items", "search_looks", "search_wears", "set_look_tags", "suggest_discard_inbox",
+      ].sort(),
     );
+    const annotations = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
+    expect(annotations.replace_item_image).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
+    expect(annotations.import_product_image).toEqual({ readOnlyHint: false, destructiveHint: false, openWorldHint: true });
+    for (const name of ["list_inbox", "get_inbox_image", "get_drafts", "search_items", "search_looks", "search_wears", "list_activity"]) {
+      expect(annotations[name], name).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    }
+    for (const name of ["save_drafts", "set_look_tags", "suggest_discard_inbox", "log_wear"]) {
+      expect(annotations[name]?.readOnlyHint, name).toBe(false);
+    }
     for (const t of tools) {
       expect(t.inputSchema.type).toBe("object");
       expect(typeof t.inputSchema.properties).toBe("object");
       expect(t.description.length).toBeGreaterThan(10);
     }
     // 削除・所有の変更・確定は公開しない
-    expect(tools.some((t) => /delete|owned|confirm/.test(t.name))).toBe(false);
+    expect(tools.some((t) => /delete|owned|confirm|note/.test(t.name))).toBe(false);
+    // メモと所有は、どのツールの入力にも無い（search_items の owned は絞り込みだけ）
+    for (const t of tools.filter((t) => t.name !== "search_items")) expect(Object.keys(t.inputSchema.properties), t.name).not.toContain("owned");
     // 入力の定義に、AI の側が読めないおそれのある書き方（not）を出さない
     expect(JSON.stringify(tools.map((t) => t.inputSchema))).not.toContain('"not"');
     // save_drafts は、コーデ（looks）とアイテムだけ（itemDrafts）の両方を受け取る。渡せない項目（owned）は定義に出さない

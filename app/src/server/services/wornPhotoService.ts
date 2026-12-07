@@ -2,8 +2,11 @@ import { IMAGE_PREFIX } from "../../shared/domain";
 import { notFound } from "../errors";
 import { isForeignKeyError } from "../http";
 import { ImageStore } from "./imageStore";
+import { WearService, assertWearDate } from "./wearService";
 
-// 着た写真の追加と削除。画像は worn/<uuid> に保存し、行を消したら画像も消す
+// 着た写真の追加と削除。画像は worn/<uuid> に保存し、行を消したら画像も消す。
+// 日付のある写真を足すと、その日にそのコーデを着た記録も付ける（同じ日の記録があれば、そこへ足す）。
+// 写真を消しても、日付を変えても、着た記録は消さない
 export class WornPhotoService {
   private readonly store: ImageStore;
 
@@ -15,6 +18,7 @@ export class WornPhotoService {
   }
 
   async add(lookId: string, file: unknown, wornOn: string | null): Promise<{ id: string }> {
+    if (wornOn !== null) assertWearDate(wornOn);
     const look = await this.db.prepare("SELECT 1 AS found FROM looks WHERE id = ?1").bind(lookId).first();
     if (!look) throw notFound("コーデ");
     const id = crypto.randomUUID();
@@ -31,7 +35,16 @@ export class WornPhotoService {
         throw e;
       }
     });
+    if (wornOn !== null) await new WearService(this.db).log({ wornOn, lookId, actor: "owner" });
     return { id };
+  }
+
+  // 写真の日付を直す。null で日付を外す。新しい日付があれば、その日の着た記録を付ける（前の日付の記録は消さない）
+  async setDate(lookId: string, photoId: string, wornOn: string | null): Promise<void> {
+    if (wornOn !== null) assertWearDate(wornOn);
+    const result = await this.db.prepare("UPDATE worn_photos SET worn_on = ?3 WHERE id = ?1 AND look_id = ?2").bind(photoId, lookId, wornOn).run();
+    if (!result.meta.changes) throw notFound("着た写真");
+    if (wornOn !== null) await new WearService(this.db).log({ wornOn, lookId, actor: "owner" });
   }
 
   async delete(lookId: string, photoId: string): Promise<void> {

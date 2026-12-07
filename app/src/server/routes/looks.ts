@@ -1,11 +1,27 @@
 import { Hono } from "hono";
-import { LOOK_FILTERS, type LooksResponse, type OkResponse, SEASONS, type WornPhoto } from "../../shared/domain";
+import { jstDate } from "../../shared/dates";
+import { LOOK_FILTERS, type LogWearResponse, type LookSearchResponse, type LooksResponse, type OkResponse, SEASONS, type WornPhoto } from "../../shared/domain";
 import { notFound } from "../errors";
-import { parseQuery, readForm, readJson } from "../http";
+import { parseQuery, readForm, readJson, readOptionalJson } from "../http";
 import { LookQueries } from "../queries/lookQueries";
 import { LookService } from "../services/lookService";
+import { WearService } from "../services/wearService";
 import { WornPhotoService } from "../services/wornPhotoService";
-import { lookItemSchema, lookUpdateSchema, newLookSchema, parseTagQuery, parseWith, rectSchema, wornOnSchema } from "../validation";
+import {
+  logWearSchema,
+  lookItemSchema,
+  lookUpdateSchema,
+  newLookSchema,
+  parseLookSearchQuery,
+  parseTagQuery,
+  parseWith,
+  rectSchema,
+  wornDateSchema,
+  wornOnSchema,
+} from "../validation";
+
+// 季節をまたぐ検索で返すコーデの上限
+const LOOK_TEXT_SEARCH_LIMIT = 50;
 
 // コーデの API（/api/looks）
 export const lookRoutes = new Hono<{ Bindings: Env }>();
@@ -19,6 +35,14 @@ lookRoutes.get("/", async (c) => {
   const queries = new LookQueries(c.env.DB);
   const [looks, counts, tags] = await Promise.all([queries.list(season, filter, tag), queries.seasonCounts(), queries.tagCounts(season)]);
   return c.json({ looks, counts, tags } satisfies LooksResponse);
+});
+
+// 季節をまたいで言葉で探す（q: 1〜40 文字）。名前・タグ・メモ・アイテムのブランド・名前・色に合うコーデを、新しい順に上限まで。
+// /:id より先に置く
+lookRoutes.get("/search", async (c) => {
+  const q = parseLookSearchQuery(c.req.query("q"));
+  const looks = await new LookQueries(c.env.DB).searchText(q, LOOK_TEXT_SEARCH_LIMIT);
+  return c.json({ looks } satisfies LookSearchResponse);
 });
 
 lookRoutes.get("/:id", async (c) => {
@@ -81,6 +105,21 @@ lookRoutes.post("/:id/worn", async (c) => {
   const form = await readForm(c.req);
   const wornOn = parseWith(wornOnSchema, typeof form.wornOn === "string" ? form.wornOn : null);
   return c.json(await new WornPhotoService(c.env.DB, c.env.IMAGES).add(c.req.param("id"), form.image, wornOn), 201);
+});
+
+// 着た写真の日付を直す（{ wornOn: YYYY-MM-DD | null }）。新しい日付があれば、その日の着た記録も付ける
+lookRoutes.put("/:id/worn/:photoId", async (c) => {
+  const { wornOn } = parseWith(wornDateSchema, await readJson(c.req.raw));
+  await new WornPhotoService(c.env.DB, c.env.IMAGES).setDate(c.req.param("id"), c.req.param("photoId"), wornOn);
+  return c.json({ ok: true } satisfies OkResponse);
+});
+
+// ── 着た記録 ──
+// このコーデを着た日を記録する（{ wornOn? }。省くと日本時間の今日）。同じ日の記録があれば、そこへ足す
+lookRoutes.post("/:id/wears", async (c) => {
+  const { wornOn } = parseWith(logWearSchema, await readOptionalJson(c.req.raw));
+  const result = await new WearService(c.env.DB).log({ wornOn: wornOn ?? jstDate(new Date()), lookId: c.req.param("id"), actor: "owner" });
+  return c.json(result satisfies LogWearResponse, result.alreadyLogged ? 200 : 201);
 });
 
 lookRoutes.delete("/:id/worn/:photoId", async (c) => {

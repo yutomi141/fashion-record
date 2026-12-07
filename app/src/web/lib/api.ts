@@ -9,7 +9,9 @@ import type {
   ItemDetail,
   ItemInput,
   ItemsResponse,
+  LogWearResponse,
   LookDetail,
+  LookSearchResponse,
   LookFilter,
   LookUpdateInput,
   LooksResponse,
@@ -85,6 +87,15 @@ export const api = {
   addWorn: (lookId: string, image: Blob, wornOn: string | null) =>
     request<{ id: string }>(`/api/looks/${enc(lookId)}/worn`, sendImage("POST", image, wornOn ? { wornOn } : {})),
   deleteWorn: (lookId: string, photoId: string) => request<OkResponse>(`/api/looks/${enc(lookId)}/worn/${enc(photoId)}`, del),
+  // 着た写真の日付を直す（null で日付を外す）。新しい日付があれば、その日の着た記録も付く
+  setWornDate: (lookId: string, photoId: string, wornOn: string | null) =>
+    request<OkResponse>(`/api/looks/${enc(lookId)}/worn/${enc(photoId)}`, sendJson("PUT", { wornOn })),
+  // 季節をまたいで言葉でコーデを探す（名前・タグ・メモ・アイテムのブランド・名前・色）
+  searchLooks: (q: string) => request<LookSearchResponse>(`/api/looks/search?${new URLSearchParams({ q }).toString()}`),
+  // このコーデを着た日を記録する。wornOn を省くと日本時間の今日。同じ日の記録があれば、そこへ足す
+  logWear: (lookId: string, wornOn?: string) =>
+    request<LogWearResponse>(`/api/looks/${enc(lookId)}/wears`, sendJson("POST", wornOn === undefined ? {} : { wornOn })),
+  deleteWear: (wearId: string) => request<OkResponse>(`/api/wears/${enc(wearId)}`, del),
 
   items: (filter: { category?: Category; ownership?: OwnershipFilter } = {}) => {
     const query = new URLSearchParams();
@@ -121,6 +132,11 @@ export const api = {
   discardDraft: (draftId: string) => request<OkResponse>(`/api/drafts/${enc(draftId)}/discard`, sendJson("POST")),
   discardInbox: (inboxId: string) => request<OkResponse>(`/api/inbox/${enc(inboxId)}/discard`, sendJson("POST")),
   separateInbox: (inboxId: string) => request<OkResponse>(`/api/inbox/${enc(inboxId)}/separate`, sendJson("POST")),
+  // 2 枚を 1 件にまとめる。inboxId は写真として使う未整理、infoInboxId はアカウント名などが写った 1 枚
+  mergeInbox: (inboxId: string, infoInboxId: string) =>
+    request<OkResponse>(`/api/inbox/${enc(inboxId)}/merge`, sendJson("POST", { infoInboxId })),
+  // AI の破棄の提案を取り下げる（残す）
+  clearDiscardSuggestion: (inboxId: string) => request<OkResponse>(`/api/inbox/${enc(inboxId)}/discard-suggestion`, del),
   connections: () => request<ConnectionsResponse>("/api/connections"),
   createKey: (name: string) => request<ApiKeySummary & { key: string }>("/api/keys", sendJson("POST", { name })),
   revokeKey: (id: string) => request<{ ok: true }>(`/api/keys/${enc(id)}`, del),
