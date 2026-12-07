@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { CATEGORY_LABEL, type LookDetail as LookDetailData, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
+import { CATEGORY_LABEL, type ItemSummary, type LookDetail as LookDetailData, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
 import { CropEditor } from "../components/CropEditor";
 import { GlassButton } from "../components/liquid-glass/glass-button";
 import { ItemName, ItemThumb, LookCover, Meter, OWN_FLIP_MS, StatusMessage, itemPlain, itemSpec } from "../components/parts";
 import { Sheet } from "../components/Sheet";
-import { api } from "../lib/api";
+import { api, errorText } from "../lib/api";
 import { notifyDataChanged, showToast, today, useBusy, useChangePulse, useDataVersion, useLoad } from "../lib/hooks";
 import { resizeImage } from "../lib/resizeImage";
 import { ItemForm } from "./ItemForm";
@@ -16,7 +16,8 @@ const OWN_PHOTO_PREFIX = "/img/looks/";
 // コーデが揃った瞬間の、揃い具合の表示の小さな祝いの長さ（styles.css の .own-line.celebrate と合わせる）
 const CELEBRATE_MS = 900;
 
-type SheetState = { kind: "none" } | { kind: "sub"; slot: Slot } | { kind: "addOwned"; slot: Slot } | { kind: "edit" } | { kind: "crop" };
+// notice は、代用を選ぶシートの上に出す知らせ（追加した服を代用にできなかった理由）
+type SheetState = { kind: "none" } | { kind: "sub"; slot: Slot; notice?: string } | { kind: "addOwned"; slot: Slot } | { kind: "edit" } | { kind: "crop" };
 
 // 枠 1 つ分の行。所有の切り替え・代用の解除・代用を選ぶシートを開く・コーデから外す
 function SlotRow({
@@ -83,18 +84,41 @@ function SlotRow({
   );
 }
 
-// 手持ちで代用する: お手本と同じ種類の、所有しているアイテムから選ぶ
-function SubstitutePicker({ slot, onDone, onAddOwned, onCancel }: { slot: Slot; onDone: () => void; onAddOwned: () => void; onCancel: () => void }) {
-  const candidates = useLoad(() => api.items({ category: slot.item.category, ownership: "owned" }), `sub:${slot.id}`);
+// 手持ちで代用する: お手本と同じ種類のアイテムから選ぶ。
+// 所有しているアイテムは、そのまま代用にする。
+// 「気になる」で登録してある服は候補から外さず、持っていると答えたら所有にしてから代用にする
+// （所有だけに絞ると、持っている服を「気になる」のまま登録していたときに、選ぶものが無くて行き止まりになる）
+function SubstitutePicker({
+  slot,
+  notice,
+  onDone,
+  onAddOwned,
+  onCancel,
+}: {
+  slot: Slot;
+  notice?: string;
+  onDone: () => void;
+  onAddOwned: () => void;
+  onCancel: () => void;
+}) {
+  // 所有を変えたあとに代用で失敗した場合も、候補の所有の表示を新しくする
+  const version = useDataVersion();
+  const candidates = useLoad(() => api.items({ category: slot.item.category }), `sub:${slot.id}:${version}`);
   const { busy, error, run } = useBusy();
-  const list = (candidates.data?.items ?? []).filter((item) => item.id !== slot.item.id);
+  const others = (candidates.data?.items ?? []).filter((item) => item.id !== slot.item.id);
+  const owned = others.filter((item) => item.owned);
+  const wanted = others.filter((item) => !item.owned);
   const label = CATEGORY_LABEL[slot.item.category];
 
-  const pick = (itemId: string) =>
+  const pick = (item: ItemSummary) =>
     run(async () => {
-      await api.assignSubstitute(slot.id, itemId);
-      notifyDataChanged();
-      showToast("代用を登録した");
+      try {
+        if (!item.owned) await api.setOwned(item.id, true);
+        await api.assignSubstitute(slot.id, item.id);
+      } finally {
+        notifyDataChanged();
+      }
+      showToast(item.owned ? "代用を登録した" : "所有にして、代用を登録した");
       onDone();
     });
 
@@ -102,10 +126,15 @@ function SubstitutePicker({ slot, onDone, onAddOwned, onCancel }: { slot: Slot; 
     <div>
       <h2>手持ちで代用する</h2>
       <p className="lead">お手本：{itemPlain(slot.item)}</p>
+      {notice ? (
+        <p className="error" role="alert">
+          {notice}
+        </p>
+      ) : null}
       {candidates.data ? (
-        list.length > 0 ? (
-          list.map((item) => (
-            <button type="button" className="pick" key={item.id} onClick={() => pick(item.id)} disabled={busy}>
+        <>
+          {owned.map((item) => (
+            <button type="button" className="pick" key={item.id} onClick={() => pick(item)} disabled={busy}>
               <ItemThumb item={item} />
               <span>
                 <span className="item-name">
@@ -114,10 +143,29 @@ function SubstitutePicker({ slot, onDone, onAddOwned, onCancel }: { slot: Slot; 
                 <span className="item-spec">{itemSpec(item)}</span>
               </span>
             </button>
-          ))
-        ) : (
-          <p className="empty compact">所有している{label}がまだ無い</p>
-        )
+          ))}
+          {wanted.length > 0 ? (
+            <>
+              <div className="section-label">「気になる」で登録してある{label}</div>
+              <p className="field-note">持っている服なら「持っている」を押す。所有に変えて、この枠の代用にする。</p>
+              {wanted.map((item) => (
+                <div className="pick with-action" key={item.id}>
+                  <ItemThumb item={item} />
+                  <span>
+                    <span className="item-name">
+                      <ItemName item={item} />
+                    </span>
+                    <span className="item-spec">{itemSpec(item)}</span>
+                  </span>
+                  <button type="button" className="link" onClick={() => pick(item)} disabled={busy}>
+                    持っている
+                  </button>
+                </div>
+              ))}
+            </>
+          ) : null}
+          {others.length === 0 ? <p className="empty compact">代用にできる{label}がまだ無い。「持っている服を追加」から登録する</p> : null}
+        </>
       ) : (
         <StatusMessage loading={candidates.loading} error={candidates.error} onRetry={candidates.reload} />
       )}
@@ -219,6 +267,18 @@ function LookBody({ look }: { look: LookDetailData }) {
       notifyDataChanged();
       showToast("代用を外した");
     });
+  // 「持っている服を追加」で登録した服を、そのままこの枠の代用にする（もう一度選ばせない）。
+  // 種類を変えた・「持っている」を外したなどで代用にできないときは、理由を付けて候補の一覧へ戻す
+  const assignAdded = async (slot: Slot, itemId: string) => {
+    try {
+      await api.assignSubstitute(slot.id, itemId);
+      notifyDataChanged();
+      showToast("追加した服を代用にした");
+      closeSheet();
+    } catch (e) {
+      setSheet({ kind: "sub", slot, notice: `服は登録した。代用にはできなかった（${errorText(e, "通信に失敗した")}）` });
+    }
+  };
   // コーデから外す。外すとアイテムも消えるかはサーバーに聞き、確認の文に出す。
   // 最後の 1 点はサーバーが理由つきで断るので、確認を出さずに送り、その文をそのまま出す
   const removeSlot = (slot: Slot) =>
@@ -362,13 +422,20 @@ function LookBody({ look }: { look: LookDetailData }) {
 
       <Sheet open={sheet.kind !== "none"} onClose={closeSheet} label="コーデの操作">
         {sheet.kind === "sub" ? (
-          <SubstitutePicker slot={sheet.slot} onDone={closeSheet} onCancel={closeSheet} onAddOwned={() => setSheet({ kind: "addOwned", slot: sheet.slot })} />
+          <SubstitutePicker
+            slot={sheet.slot}
+            notice={sheet.notice}
+            onDone={closeSheet}
+            onCancel={closeSheet}
+            onAddOwned={() => setSheet({ kind: "addOwned", slot: sheet.slot })}
+          />
         ) : null}
         {sheet.kind === "addOwned" ? (
           <ItemForm
             mode={{ kind: "create", category: sheet.slot.item.category, owned: true }}
+            quietDone
             onCancel={() => setSheet({ kind: "sub", slot: sheet.slot })}
-            onDone={() => setSheet({ kind: "sub", slot: sheet.slot })}
+            onDone={(id) => assignAdded(sheet.slot, id)}
           />
         ) : null}
         {sheet.kind === "edit" ? <LookForm mode={{ kind: "edit", look }} onCancel={closeSheet} onDone={closeSheet} /> : null}

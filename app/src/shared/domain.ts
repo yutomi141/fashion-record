@@ -194,11 +194,15 @@ export type CreatedResponse = { id: string };
 export const LOOK_FILTERS = ["complete", "oneLeft", "all"] as const;
 export type LookFilter = (typeof LOOK_FILTERS)[number];
 export const LOOK_FILTER_LABEL: Record<LookFilter, string> = { all: "すべて", complete: "フルセット", oneLeft: "あと1点" };
+// 画面を開いたときに選ばれている絞り込み（今すぐ着られるコーデを先に見せる）。API は指定が無ければ「すべて」を返す
+export const DEFAULT_LOOK_FILTER: LookFilter = "complete";
 
 // アイテムの一覧の絞り込み（所有／気になる／すべて）。並びは画面に出す順
 export const OWNERSHIP_FILTERS = ["owned", "wanted", "all"] as const;
 export type OwnershipFilter = (typeof OWNERSHIP_FILTERS)[number];
 export const OWNERSHIP_FILTER_LABEL: Record<OwnershipFilter, string> = { all: "すべて", owned: "所有", wanted: "気になる" };
+// 画面を開いたときに選ばれている絞り込み（持っている服を先に見せる）。API は指定が無ければ「すべて」を返す
+export const DEFAULT_OWNERSHIP_FILTER: OwnershipFilter = "owned";
 
 // 「自分で組む」コーデの作成。写真と出どころは持たない
 // tags を省くと、作成ではタグ無し、更新では今のタグのまま

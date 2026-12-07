@@ -113,6 +113,7 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 .meter i.on { background: var(--indigo); }
 .empty { padding: 48px var(--pad); color: var(--ink-3); text-align: center; }
 .empty .btn { margin-top: 12px; }
+.empty .empty-action { display: block; margin: 12px auto 0; }
 
 /* ── コーデ詳細 ── */
 .detail-photo { position: relative; }

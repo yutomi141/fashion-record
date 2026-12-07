@@ -43,8 +43,20 @@ function toInput(fields: {
   };
 }
 
-// アイテムを 1 点登録する・直すフォーム。写真は任意。透明の背景の PNG は透明のまま送る
-export function ItemForm({ mode, onDone, onCancel }: { mode: ItemFormMode; onDone: (id: string) => void; onCancel: () => void }) {
+// アイテムを 1 点登録する・直すフォーム。写真は任意。透明の背景の PNG は透明のまま送る。
+// onDone が続きの処理（登録した服を代用にする、など）を返すときは、終わるまで送信中のままにする（二重に登録させない）。
+// quietDone は、続きの結果を呼び出し側が知らせるときに、登録できた知らせを出さない（写真だけ失敗したときは出す）
+export function ItemForm({
+  mode,
+  onDone,
+  onCancel,
+  quietDone = false,
+}: {
+  mode: ItemFormMode;
+  onDone: (id: string) => void | Promise<void>;
+  onCancel: () => void;
+  quietDone?: boolean;
+}) {
   const editing = mode.kind === "edit" ? mode.item : null;
   const [name, setName] = useState(editing?.name ?? "");
   const [category, setCategory] = useState<Category>(editing?.category ?? (mode.kind === "create" ? mode.category : undefined) ?? "tops");
@@ -75,16 +87,18 @@ export function ItemForm({ mode, onDone, onCancel }: { mode: ItemFormMode; onDon
         id = (await api.createItem({ ...input, owned })).id;
       }
       let message = editing ? "アイテムを直した" : "アイテムを登録した";
+      let imageFailed = false;
       if (image) {
         try {
           await api.setItemImage(id, image.blob);
         } catch (e) {
+          imageFailed = true;
           message = `${message}。写真は保存できなかった（${errorText(e, "通信に失敗した")}）`;
         }
       }
       notifyDataChanged();
-      showToast(message);
-      onDone(id);
+      if (!quietDone || imageFailed) showToast(message);
+      await onDone(id);
     }, "保存できなかった");
   }
 

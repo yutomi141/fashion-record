@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CATEGORIES, CATEGORY_LABEL, type Category, type ItemSummary, OWNERSHIP_FILTERS, OWNERSHIP_FILTER_LABEL, type OwnershipFilter } from "../../shared/domain";
+import { CATEGORIES, CATEGORY_LABEL, type Category, DEFAULT_OWNERSHIP_FILTER, type ItemSummary, OWNERSHIP_FILTERS, OWNERSHIP_FILTER_LABEL, type OwnershipFilter } from "../../shared/domain";
 import { GlassTabs } from "../components/liquid-glass/glass-tabs";
 import { ItemThumb, StatusMessage } from "../components/parts";
 import { Sheet } from "../components/Sheet";
@@ -63,7 +63,7 @@ export function Items() {
   const version = useDataVersion();
   // 件数（所有／気になる）を出すため全件を読み、絞り込みは画面で行う
   const { data, error, loading, reload } = useLoad(() => api.items(), `items:${version}`);
-  const [filter, setFilter] = useState<OwnershipFilter>("all");
+  const [filter, setFilter] = useState<OwnershipFilter>(DEFAULT_OWNERSHIP_FILTER);
   const [closed, setClosed] = useState<Category[]>(loadClosed);
   const [openItem, setOpenItem] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -103,7 +103,15 @@ export function Items() {
       </div>
       <StatusMessage loading={loading && !data} error={error} onRetry={reload} />
       {data && all.length === 0 ? <p className="empty">アイテムはまだ無い。「＋ 追加」から登録する</p> : null}
-      {data && all.length > 0 && shown.length === 0 ? <p className="empty">この条件のアイテムは無い</p> : null}
+      {data && all.length > 0 && shown.length === 0 ? (
+        <p className="empty">
+          「{OWNERSHIP_FILTER_LABEL[filter]}」のアイテムはまだ無い
+          {/* 最初の絞り込みで何も出ないときに、行き止まりにしない */}
+          <button type="button" className="link empty-action" onClick={() => setFilter("all")}>
+            すべてのアイテムを見る
+          </button>
+        </p>
+      ) : null}
       {CATEGORIES.map((category) => {
         const list = shown.filter((item) => item.category === category);
         if (list.length === 0) return null;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { LOOK_FILTERS, LOOK_FILTER_LABEL, type LookFilter, type LookSummary, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
+import { DEFAULT_LOOK_FILTER, LOOK_FILTERS, LOOK_FILTER_LABEL, type LookFilter, type LookSummary, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
 import { tagKey } from "../../shared/tags";
 import { GlassTabs } from "../components/liquid-glass/glass-tabs";
 import { LookCover, Meter, StatusMessage } from "../components/parts";
@@ -61,7 +61,7 @@ function LookCard({ look, view }: { look: LookSummary; view: CoverView }) {
 
 export function Home() {
   const [season, setSeason] = useState<Season>(currentSeason);
-  const [filter, setFilter] = useState<LookFilter>("all");
+  const [filter, setFilter] = useState<LookFilter>(DEFAULT_LOOK_FILTER);
   // タグの絞り込み。同じタグをもう一度押すと解除する
   const [tag, setTag] = useState<string | null>(null);
   const [view, setView] = useState<CoverView>(loadView);
@@ -83,12 +83,12 @@ export function Home() {
           <span className="count">{data ? `${data.counts[season]}コーデ` : ""}</span>
         </div>
       </header>
-      {/* 選んでいる季節をもう一度押しても、絞り込みを解く（切り替えの部品は同じ値では知らせないため、押したことを外で拾う） */}
+      {/* 選んでいる季節をもう一度押しても、絞り込みを最初の状態に戻す（切り替えの部品は同じ値では知らせないため、押したことを外で拾う） */}
       <div
         className="season-tabs-wrap"
         onClick={(event) => {
           if (!(event.target instanceof Element) || !event.target.closest('[role="radio"]')) return;
-          setFilter("all");
+          setFilter(DEFAULT_LOOK_FILTER);
           setTag(null);
         }}
       >
@@ -100,7 +100,7 @@ export function Home() {
         value={season}
         onValueChange={(s) => {
           setSeason(s);
-          setFilter("all");
+          setFilter(DEFAULT_LOOK_FILTER);
           setTag(null);
         }}
         options={SEASONS.map((s) => ({
@@ -160,7 +160,17 @@ export function Home() {
       ) : null}
       {data && looks.length === 0 && !loading ? (
         <p className="empty">
-          {data.counts[season] === 0 ? `${SEASON_LABEL[season]}のコーデはまだ無い。下の「＋」から追加する` : "この条件のコーデは無い"}
+          {data.counts[season] === 0
+            ? `${SEASON_LABEL[season]}のコーデはまだ無い。下の「＋」から追加する`
+            : filter !== "all" && tag === null
+              ? `${SEASON_LABEL[season]}の「${LOOK_FILTER_LABEL[filter]}」のコーデはまだ無い`
+              : "この条件のコーデは無い"}
+          {/* 最初の絞り込みで何も出ないときに、行き止まりにしない */}
+          {data.counts[season] > 0 && filter !== "all" ? (
+            <button type="button" className="link empty-action" onClick={() => setFilter("all")}>
+              すべてのコーデを見る
+            </button>
+          ) : null}
         </p>
       ) : null}
     </>
