@@ -88,7 +88,7 @@ lookRoutes.delete("/:id/image", async (c) => {
 // 切り抜き範囲（元の画像に対する割合）
 lookRoutes.put("/:id/crop", async (c) => {
   const crop = parseWith(rectSchema, await readJson(c.req.raw));
-  await new LookService(c.env.DB, c.env.IMAGES).setCrop(c.req.param("id"), crop);
+  await new LookService(c.env.DB, c.env.IMAGES).setCrop(c.req.param("id"), crop, "owner");
   return c.json({ ok: true } satisfies OkResponse);
 });
 

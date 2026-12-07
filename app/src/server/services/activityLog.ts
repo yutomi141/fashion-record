@@ -14,6 +14,8 @@ export const ACTIVITY_TYPES = [
   "item_image_replaced",
   "discard_suggested",
   "look_tags_changed",
+  "look_cover_changed",
+  "substitute_suggested",
   "wear_logged",
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];

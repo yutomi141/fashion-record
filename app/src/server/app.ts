@@ -115,11 +115,12 @@ app.put("/api/drafts/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-// 登録案の確定。アイテムだけの登録案では、本文の owned でアイテムごとの所有を渡す（省くと、すべて気になる）
+// 登録案の確定。本文の owned でアイテムごとの所有を渡す（コーデもアイテムだけも。省くと、すべて気になる）。
+// コーデの登録案では、substitutes で使う代用を渡す（省くと、AI の代用の候補をすべて使う）
 app.post("/api/drafts/:id/confirm", async (c) => {
-  const { owned } = parseWith(confirmDraftSchema, await readOptionalJson(c.req.raw));
+  const { owned, substitutes } = parseWith(confirmDraftSchema, await readOptionalJson(c.req.raw));
   const service = new ConfirmDraft(c.env.DB, inboxService(c.env));
-  return c.json(await service.call(c.req.param("id"), owned));
+  return c.json(await service.call(c.req.param("id"), owned, substitutes));
 });
 
 // ── コーデ・アイテム・枠 ──

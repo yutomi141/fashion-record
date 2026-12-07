@@ -439,3 +439,38 @@ describe("毎日の自動バックアップ", () => {
     expect([...(await snapshotImages()).keys()].filter((key) => key.startsWith("backups/"))).toEqual(backups);
   });
 });
+
+describe("代用の候補の書き出しと復元", () => {
+  it("候補（ID・日時・補足）も元どおりに戻し、列の無い前のファイルは候補なしで戻す。無いアイテムを指す候補は拒否する", async () => {
+    await seed();
+    const model = await idOf(await json("POST", "/api/items", { category: "pants", name: "お手本のパンツ" }));
+    const mine = await idOf(await json("POST", "/api/items", { category: "pants", name: "手持ちのパンツ", owned: true }));
+    const lookId = await idOf(await json("POST", "/api/looks", { title: "候補あり", seasons: ["winter"], itemIds: [model] }));
+    await env.DB.prepare("UPDATE slots SET suggested_substitute_id = ?2, suggested_at = '2026-12-01T00:00:00.000Z', suggested_note = '色が近い' WHERE look_id = ?1")
+      .bind(lookId, mine)
+      .run();
+    const before = await snapshotTables();
+    const { data, images } = await exportAll();
+    expect(data.tables.slots.some((row) => row.suggested_substitute_id === mine && row.suggested_note === "色が近い")).toBe(true);
+
+    await wipeAll();
+    await uploadImages(images);
+    expect((await restore(data)).status).toBe(200);
+    expect(await snapshotTables()).toEqual(before);
+
+    const old = structuredClone(data) as BackupData & { tables: Record<string, Record<string, unknown>[]> };
+    for (const row of old.tables.slots) {
+      delete row.suggested_substitute_id;
+      delete row.suggested_at;
+      delete row.suggested_note;
+    }
+    expect((await restore(old, RESTORE_CONFIRM_WORD)).status).toBe(200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM slots WHERE suggested_substitute_id IS NOT NULL").first<{ n: number }>()).toEqual({ n: 0 });
+
+    const broken = structuredClone(data);
+    const row = broken.tables.slots.find((r) => r.suggested_substitute_id !== null);
+    if (!row) throw new Error("候補のある枠が無い");
+    row.suggested_substitute_id = "no-such-item";
+    expect(await errorOf(await check(broken))).toContain("枠");
+  });
+});

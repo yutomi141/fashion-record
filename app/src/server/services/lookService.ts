@@ -206,14 +206,22 @@ export class LookService {
     await this.store.removeOwned(IMAGE_PREFIX.look, [before]);
   }
 
-  // 切り抜き範囲を直す。写真の無いコーデには設定できない
-  async setCrop(id: string, crop: Rect): Promise<void> {
-    const before = await this.imageKeyOf(id);
-    if (!before) throw new AppError(409, "写真の無いコーデには切り抜き範囲を設定できない");
-    await this.db
-      .prepare("UPDATE looks SET crop_x = ?2, crop_y = ?3, crop_w = ?4, crop_h = ?5 WHERE id = ?1")
-      .bind(id, crop.x, crop.y, crop.w, crop.h)
-      .run();
+  // 切り抜き範囲（表紙に出す範囲）を直す。写真の無いコーデには設定できない。
+  // 本人の「切り抜きを直す」と AI の update_look_cover で共通。変更と同じ batch で、前後の範囲を記録に残す
+  async setCrop(id: string, crop: Rect, actor: Actor): Promise<{ lookId: string; crop: Rect }> {
+    const row = await this.db
+      .prepare("SELECT image_key, crop_x, crop_y, crop_w, crop_h FROM looks WHERE id = ?1")
+      .bind(id)
+      .first<{ image_key: string | null; crop_x: number; crop_y: number; crop_w: number; crop_h: number }>();
+    if (!row) throw notFound("コーデ");
+    if (!row.image_key) throw new AppError(409, "写真の無いコーデには切り抜き範囲を設定できない");
+    const before: Rect = { x: row.crop_x, y: row.crop_y, w: row.crop_w, h: row.crop_h };
+    const after: Rect = { x: crop.x, y: crop.y, w: crop.w, h: crop.h };
+    await this.db.batch([
+      this.db.prepare("UPDATE looks SET crop_x = ?2, crop_y = ?3, crop_w = ?4, crop_h = ?5 WHERE id = ?1").bind(id, after.x, after.y, after.w, after.h),
+      activityStatement(this.db, { type: "look_cover_changed", actor, lookIds: [id], detail: { before, after } }),
+    ]);
+    return { lookId: id, crop: after };
   }
 
   private async imageKeyOf(id: string): Promise<string | null> {

@@ -26,6 +26,12 @@ slotRoutes.delete("/:id/substitute", async (c) => {
   return c.json({ ok: true } satisfies OkResponse);
 });
 
+// AI の代用の候補を外す（使うときは PUT /:id/substitute）
+slotRoutes.delete("/:id/substitute-suggestion", async (c) => {
+  await new SubstituteService(c.env.DB).dismissSuggestion(c.req.param("id"));
+  return c.json({ ok: true } satisfies OkResponse);
+});
+
 // 「コーデから外す」の前の確認。外すとアイテムも消えるか、最後の 1 点か
 slotRoutes.get("/:id/removal", async (c) => {
   return c.json((await new SlotService(c.env.DB, c.env.IMAGES).preview(c.req.param("id"))) satisfies SlotRemovalPreview);

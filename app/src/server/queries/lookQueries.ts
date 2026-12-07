@@ -142,12 +142,14 @@ export function toItem(row: ItemRow): Item {
   };
 }
 
-// 枠と、そのお手本・代用のアイテムを、接頭辞つきの列（i_*, s_*）で取る
+// 枠と、そのお手本・代用・代用の候補のアイテムを、接頭辞つきの列（i_*, s_*, g_*）で取る
 const SLOT_SELECT = `
-  SELECT sl.id AS slot_id, sl.look_id, sl.position, sl.any_owned, ${itemColumns("i", "i_")}, ${itemColumns("s", "s_")}
+  SELECT sl.id AS slot_id, sl.look_id, sl.position, sl.any_owned, sl.suggested_at, sl.suggested_note,
+    ${itemColumns("i", "i_")}, ${itemColumns("s", "s_")}, ${itemColumns("g", "g_")}
   FROM slots sl
   JOIN items i ON i.id = sl.item_id
-  LEFT JOIN items s ON s.id = sl.substitute_item_id`;
+  LEFT JOIN items s ON s.id = sl.substitute_item_id
+  LEFT JOIN items g ON g.id = sl.suggested_substitute_id`;
 
 const toPieceItem = ({ id, category, brand, name, imageUrl: url, crop, owned }: Item): PieceItem => ({ id, category, brand, name, imageUrl: url, crop, owned });
 const toPiece = (slot: Pick<Slot, "item" | "substitute" | "anyOwned">): SlotPiece => ({
@@ -196,13 +198,19 @@ const toWornPhoto = (row: WornRow): WornPhoto => ({
 });
 
 // 枠の行（SLOT_SELECT）から、枠 1 つ分を組み立てる
-const toSlot = (row: Record<string, unknown>, item: Item): Slot => ({
-  id: String(row.slot_id),
-  position: Number(row.position),
-  item,
-  substitute: pickItem(row, "s_"),
-  anyOwned: row.any_owned === 1,
-});
+function toSlot(row: Record<string, unknown>, item: Item): Slot {
+  const suggested = pickItem(row, "g_");
+  return {
+    id: String(row.slot_id),
+    position: Number(row.position),
+    item,
+    substitute: pickItem(row, "s_"),
+    anyOwned: row.any_owned === 1,
+    suggestion: suggested
+      ? { item: suggested, note: typeof row.suggested_note === "string" ? row.suggested_note : null, suggestedAt: String(row.suggested_at ?? "") }
+      : null,
+  };
+}
 
 // 接頭辞つきの列（i_id, s_id …）から、アイテム 1 件分を取り出す
 function pickItem(row: Record<string, unknown>, prefix: string): Item | null {

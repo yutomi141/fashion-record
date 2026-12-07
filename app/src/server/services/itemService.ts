@@ -6,6 +6,7 @@ import type { ParsedItemUpdate, ParsedNewItemInput } from "../validation";
 import { type Actor, activityStatement } from "./activityLog";
 import { AUTO_BACKUP_IMAGE_PREFIX } from "./autoBackupService";
 import { ImageStore } from "./imageStore";
+import { NO_SUGGESTION } from "./substituteService";
 import { DELETE_EMPTY_WEARS_SQL } from "./wearService";
 
 // 取り込んだ商品画像への置き換えの結果。unchanged は、すでにその画像だったこと。
@@ -44,14 +45,22 @@ export class ItemService {
   }
 
   // 商品情報を置き換える。所有と写真は変えない。メモは省いたら今のまま。
-  // 種類を変えた場合、代用は「お手本と同じ種類」でなくなるので、このアイテムがお手本か代用になっている枠の代用を解除する
+  // 種類を変えた場合、代用は「お手本と同じ種類」でなくなるので、このアイテムがお手本か代用になっている枠の代用を解除する。
+  // 代用の候補も同じく外す
   async update(id: string, input: ParsedItemUpdate): Promise<void> {
-    const [, updated] = await this.db.batch([
+    const [, , updated] = await this.db.batch([
       // 種類を比べるため、アイテムを書き換える前に流す
       this.db
         .prepare(
           `UPDATE slots SET substitute_item_id = NULL
            WHERE substitute_item_id IS NOT NULL AND (item_id = ?1 OR substitute_item_id = ?1)
+             AND (SELECT category FROM items WHERE id = ?1) != ?2`,
+        )
+        .bind(id, input.category),
+      this.db
+        .prepare(
+          `UPDATE slots SET ${NO_SUGGESTION}
+           WHERE suggested_substitute_id IS NOT NULL AND (item_id = ?1 OR suggested_substitute_id = ?1)
              AND (SELECT category FROM items WHERE id = ?1) != ?2`,
         )
         .bind(id, input.category),
@@ -70,15 +79,19 @@ export class ItemService {
   }
 
   // 所有を切り替える。所有はアイテムの属性なので、このアイテムを使うすべてのコーデに反映される。
-  // - 所有にした: このアイテムをお手本にしている枠の代用と「手持ちのどれか」を解除する（お手本そのものが揃うため）
-  // - 所有を外した: このアイテムを代用にしている枠の代用を解除する（手持ちでなくなったため）
+  // - 所有にした: このアイテムをお手本にしている枠の代用と「手持ちのどれか」と代用の候補を解除する（お手本そのものが揃うため）
+  // - 所有を外した: このアイテムを代用か代用の候補にしている枠から外す（手持ちでなくなったため）
   async setOwned(id: string, owned: boolean): Promise<OwnedResponse> {
     const clear = owned
       ? "UPDATE slots SET substitute_item_id = NULL, any_owned = 0 WHERE item_id = ?1 AND (substitute_item_id IS NOT NULL OR any_owned = 1)"
       : "UPDATE slots SET substitute_item_id = NULL WHERE substitute_item_id = ?1";
+    const clearSuggestion = owned
+      ? `UPDATE slots SET ${NO_SUGGESTION} WHERE item_id = ?1 AND suggested_substitute_id IS NOT NULL`
+      : `UPDATE slots SET ${NO_SUGGESTION} WHERE suggested_substitute_id = ?1`;
     const [updated, cleared] = await this.db.batch([
       this.db.prepare("UPDATE items SET owned = ?2 WHERE id = ?1").bind(id, owned ? 1 : 0),
       this.db.prepare(clear).bind(id),
+      this.db.prepare(clearSuggestion).bind(id),
     ]);
     if (!updated?.meta.changes) throw notFound("アイテム");
     const item = await new ItemQueries(this.db).find(id);
@@ -207,7 +220,8 @@ export class ItemService {
     try {
       const [cleared, promoted, removed] = await this.db.batch([
         this.db.prepare("UPDATE slots SET substitute_item_id = NULL WHERE substitute_item_id = ?1").bind(id),
-        // 代用と「手持ちのどれか」は同時に付かないので、繰り上げた枠の any_owned は 0 のまま
+        // 代用と「手持ちのどれか」は同時に付かないので、繰り上げた枠の any_owned は 0 のまま。
+        // 代用の候補は、代用のある枠には付いていない（付けると消える）
         this.db.prepare("UPDATE slots SET item_id = substitute_item_id, substitute_item_id = NULL WHERE item_id = ?1 AND substitute_item_id IS NOT NULL").bind(id),
         // ほかのアイテムが残るコーデの枠だけを消す。確かめた後に、このアイテムだけのコーデになっていたら枠が残り、
         // 次のアイテムの削除が外部キーの違反になって batch 全体が取り消される
@@ -219,6 +233,8 @@ export class ItemService {
           .bind(id),
         // 着た記録からも外す。アイテムもコーデも無くなった記録は消す
         this.db.prepare("DELETE FROM wear_items WHERE item_id = ?1").bind(id),
+        // このアイテムを代用の候補にしている枠から、候補を外す（外部キーは候補の ID だけを消すので、日時と補足もここで消す）
+        this.db.prepare(`UPDATE slots SET ${NO_SUGGESTION} WHERE suggested_substitute_id = ?1`).bind(id),
         this.db.prepare("DELETE FROM items WHERE id = ?1").bind(id),
         this.db.prepare(DELETE_EMPTY_WEARS_SQL),
       ]);

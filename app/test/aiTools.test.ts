@@ -437,7 +437,7 @@ describe("メモ", () => {
     expect((await getJson<LookDetail>(`/api/looks/${lookId}`)).note).toBeNull();
     expect((await update({ note: "あ".repeat(201) })).status).toBe(400);
     // AI のツールにはメモを書く入力が無い
-    expect(TOOLS.some((t) => JSON.stringify(t.inputSchema).includes('"note"') && !["suggest_discard_inbox", "log_wear"].includes(t.name))).toBe(false);
+    expect(TOOLS.some((t) => JSON.stringify(t.inputSchema).includes('"note"') && !["suggest_discard_inbox", "log_wear", "suggest_substitute"].includes(t.name))).toBe(false);
   });
 });
 
@@ -756,5 +756,91 @@ describe("移行（0006）の着た記録の作り直し", () => {
     const items = await env.DB.prepare("SELECT DISTINCT item_id FROM wear_items").all<{ item_id: string }>();
     expect(items.results.map((r) => r.item_id)).toEqual([ownedTop]);
     expect(await getJson<LookDetail>(`/api/looks/${lookId}`)).toMatchObject({ wearCount: 2, lastWornOn: "2026-11-02" });
+  });
+});
+
+describe("コーデの表紙の範囲（update_look_cover）", () => {
+  // 登録案からコーデを作る（写真あり）
+  async function lookWithPhoto(): Promise<string> {
+    const inboxId = await uploadInbox();
+    const draftId = await idOf(await json("POST", `/api/inbox/${inboxId}/drafts`, draft({ crop: { x: 0, y: 0.1, w: 1, h: 0.6 } })));
+    const res = await json("POST", `/api/drafts/${draftId}/confirm`);
+    return ((await res.json()) as { lookId: string }).lookId;
+  }
+
+  it("範囲を変え、前後の範囲を AI の操作として記録する", async () => {
+    const lookId = await lookWithPhoto();
+    const crop = { x: 0.1, y: 0, w: 0.8, h: 1 };
+    const result = await tool<{ lookId: string; crop: typeof crop }>("update_look_cover", { lookId, crop });
+    expect(result).toMatchObject({ lookId, crop });
+    expect((await getJson<LookDetail>(`/api/looks/${lookId}`)).crop).toEqual(crop);
+    const rows = (await activities()).filter((a) => a.type === "look_cover_changed");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ actor: "agent", look_ids: JSON.stringify([lookId]) });
+    expect(JSON.parse(rows[0]?.detail ?? "{}")).toEqual({ before: { x: 0, y: 0.1, w: 1, h: 0.6 }, after: crop });
+  });
+
+  it("無いコーデ・写真の無いコーデ・正しくない範囲を断り、何も変えない", async () => {
+    expect(await toolError("update_look_cover", { lookId: "missing", crop: { x: 0, y: 0, w: 1, h: 1 } })).toContain("コーデ");
+    const plain = await createLook([await createItem()]);
+    expect(await toolError("update_look_cover", { lookId: plain, crop: { x: 0, y: 0, w: 1, h: 1 } })).toContain("写真の無いコーデ");
+
+    const lookId = await lookWithPhoto();
+    expect(await toolError("update_look_cover", { lookId, crop: { x: 0.5, y: 0, w: 0.8, h: 1 } })).toContain("はみ出している");
+    expect(await toolError("update_look_cover", { lookId, crop: { x: 0, y: 0, w: 0, h: 1 } })).toContain("0〜1");
+    expect(await toolError("update_look_cover", { lookId, crop: { x: 0, y: 0, w: 1 } })).toBeTruthy();
+    expect((await getJson<LookDetail>(`/api/looks/${lookId}`)).crop).toEqual({ x: 0, y: 0.1, w: 1, h: 0.6 });
+    expect((await activities()).filter((a) => a.type === "look_cover_changed")).toHaveLength(0);
+  });
+
+  it("本人の切り抜きの変更も、本人の操作として記録する。説明に、範囲の全体が表紙に出ると書いてある", async () => {
+    const lookId = await lookWithPhoto();
+    expect((await json("PUT", `/api/looks/${lookId}/crop`, { x: 0, y: 0, w: 1, h: 1 })).status).toBe(200);
+    expect((await activities()).filter((a) => a.type === "look_cover_changed").map((a) => a.actor)).toEqual(["owner"]);
+    for (const name of ["update_look_cover", "save_drafts"]) {
+      expect(TOOLS.find((t) => t.name === name)?.description, name).toContain("頭から靴まで");
+    }
+  });
+});
+
+describe("save_drafts の似た登録済みのアイテム", () => {
+  it("3 つが一致しない似たアイテムを、登録案ごとに位置と一緒に返す。一致するものと登録済みを指す行は返さない", async () => {
+    const pants = await createItem({ category: "pants", brand: "GU", name: "タックワイドパンツ", color: "ブラック" });
+    const knit = await createItem({ category: "tops", brand: "UNIQLO", name: "クルーネックセーター", color: "白" });
+    const inboxId = await uploadInbox();
+    const result = await tool<{ draftIds: string[]; similarExisting: { draftId: string; kind: string; items: unknown[] }[]; message: string }>(
+      "save_drafts",
+      {
+        inboxId,
+        version: 0,
+        looks: [
+          draft({
+            items: [
+              { existingItemId: knit },
+              { category: "pants", brand: "GU", name: "タックワイドパンツ", color: "黒" },
+              { category: "tops", brand: "UNIQLO", name: "クルーネックセーター", color: "白" },
+              { category: "shoes", name: "白スニーカー" },
+            ],
+          }),
+        ],
+        itemDrafts: [{ items: [{ category: "pants", name: "タックワイドパンツ" }] }],
+      },
+    );
+    expect(result.similarExisting).toEqual([
+      { draftId: result.draftIds[0], kind: "look", items: [{ index: 1, itemId: pants, brand: "GU", name: "タックワイドパンツ", color: "ブラック" }] },
+      { draftId: result.draftIds[1], kind: "items", items: [{ index: 0, itemId: pants, brand: "GU", name: "タックワイドパンツ", color: "ブラック" }] },
+    ]);
+    expect(result.message).toContain("similarExisting");
+
+    // 似たものが無ければ空で、確かめる文も付けない
+    const other = await uploadInbox();
+    const plain = await tool<{ similarExisting: { items: unknown[] }[]; message: string }>("save_drafts", {
+      inboxId: other,
+      version: 0,
+      itemDrafts: [{ items: [{ category: "bag", name: "黒のトート" }] }],
+    });
+    expect(plain.similarExisting.map((d) => d.items)).toEqual([[]]);
+    expect(plain.message).not.toContain("similarExisting");
+    expect(TOOLS.find((t) => t.name === "save_drafts")?.description).toContain("search_items");
   });
 });

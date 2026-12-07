@@ -111,8 +111,25 @@ const newItemShape = {
 };
 const newItemSchema = z.object(newItemShape);
 
+// 代用の候補（コーデの登録案のアイテムだけ）。省いた・null は候補なし。保存済みの古い登録案は持たないので任意にする
+const suggestedSubstituteSchema = z
+  .string({ error: "代用の候補はアイテムの ID で入れる" })
+  .min(1, "代用の候補はアイテムの ID で入れる")
+  .max(64, "代用の候補の ID が正しくない")
+  .nullish()
+  .describe(
+    "代用の候補（任意）。このアイテムを本人が持っていないときに、手持ちで合わせられる所有のアイテムの ID（search_items の owned: true で探す）。" +
+      "お手本と同じ種類のものだけ。使うかは確定の前に本人が選ぶ",
+  );
+
+// コーデの登録案の新しいアイテム（代用の候補を持てる）
+const lookNewItemSchema = newItemSchema.extend({ suggestedSubstituteId: suggestedSubstituteSchema });
+
 const existingItemSchema = z
-  .object({ existingItemId: z.string({ error: "アイテムの指定が正しくない" }).min(1, "アイテムの指定が正しくない").max(64, "アイテムの指定が正しくない").describe("登録済みのアイテムの ID（search_items で探す）") })
+  .object({
+    existingItemId: z.string({ error: "アイテムの指定が正しくない" }).min(1, "アイテムの指定が正しくない").max(64, "アイテムの指定が正しくない").describe("登録済みのアイテムの ID（search_items で探す）"),
+    suggestedSubstituteId: suggestedSubstituteSchema,
+  })
   .strict();
 
 // タグ。前後の空白を除き、空は拒否する。表記の違うだけの同じタグは 1 つにまとめ（先に出た表記を残す）、
@@ -131,6 +148,12 @@ export const tagsSchema = z
 
 const DUPLICATE_ITEM = "同じアイテムを 1 つのコーデに 2 回入れられない";
 
+// コーデの表紙の範囲の決め方（save_drafts のコーデの crop と update_look_cover で共通）。
+// 表紙は範囲の全体を 4:5 の枠に収めて出す（余りはぼかした同じ写真で埋める）ので、枠に合わせて削らない
+export const LOOK_CROP_RULE =
+  "表紙には範囲の全体が出る（4:5 の枠に収め、余りはぼかした同じ写真で埋める）。" +
+  "範囲は、コーデ全体（頭から靴まで）が入るように取る。4:5 に合わせるために服を削らない。インスタのボタン・黒帯・文字は除く。";
+
 const titleSchema = requiredText(LIMITS.title, "名前", "名前を入れる");
 
 export const lookDraftPayloadSchema = z.object({
@@ -140,9 +163,9 @@ export const lookDraftPayloadSchema = z.object({
   seasons: seasonsSchema.describe("季節（1 つ以上）: spring・summer・autumn・winter"),
   sourceAccount: optionalText(LIMITS.account, "アカウント名").describe("インスタのアカウント名（@ は付けない。任意）"),
   sourceUrl: httpsUrl.describe("元の投稿の URL（任意）"),
-  crop: rectSchema.describe("コーデの写真として使う範囲。インスタのボタンや黒帯を除いた部分"),
+  crop: rectSchema.describe(`コーデの表紙にする範囲（元の画像の幅と高さに対する割合）。${LOOK_CROP_RULE}`),
   items: z
-    .array(z.union([existingItemSchema, newItemSchema]), { error: "アイテムを 1 つ以上入れる" })
+    .array(z.union([existingItemSchema, lookNewItemSchema]), { error: "アイテムを 1 つ以上入れる" })
     .min(1, "アイテムを 1 つ以上入れる")
     .max(LIMITS.itemsPerLook, `アイテムは ${LIMITS.itemsPerLook} 点までにする`)
     .describe("アイテム。登録済みなら { existingItemId }、新しいものなら商品の内容")
@@ -212,10 +235,15 @@ export function parseDraftPayload(body: unknown): ParsedDraftPayload {
   return parsed.data;
 }
 
-// 登録案の確定の要求。所有はアイテムごとの true／false の並び（省くと、すべて気になる）
+// 登録案の確定の要求。所有はアイテムごとの true／false の並び（コーデもアイテムだけも。省くと、すべて気になる）
+// 代用は、コーデの登録案のアイテムごとの、使う代用のアイテムの ID か null の並び（省くと、AI の候補をすべて使う）
 export const confirmDraftSchema = z.object({
   owned: z
     .array(z.boolean({ error: "所有かどうかは true か false で指定する" }), { error: "所有かどうかはアイテムごとの並びで指定する" })
+    .max(LIMITS.itemsPerLook, `アイテムは ${LIMITS.itemsPerLook} 点までにする`)
+    .optional(),
+  substitutes: z
+    .array(idSchema.nullable(), { error: "代用はアイテムごとの並びで指定する" })
     .max(LIMITS.itemsPerLook, `アイテムは ${LIMITS.itemsPerLook} 点までにする`)
     .optional(),
 }) satisfies z.ZodType<ConfirmDraftInput, unknown>;

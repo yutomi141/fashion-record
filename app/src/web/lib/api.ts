@@ -1,6 +1,7 @@
 import type {
   ApiKeySummary,
   Category,
+  ConfirmDraftInput,
   ConfirmDraftResponse,
   ConnectionsResponse,
   DeleteItemResponse,
@@ -119,6 +120,8 @@ export const api = {
   assignSubstitute: (slotId: string, itemId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/substitute`, sendJson("PUT", { itemId })),
   // 代用も「手持ちのどれか」も外す
   clearSubstitute: (slotId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/substitute`, del),
+  // AI の代用の候補を外す（使うときは assignSubstitute）
+  dismissSubstituteSuggestion: (slotId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/substitute-suggestion`, del),
   // 代用のアイテムを決めずに、手持ちのどれかで合わせる
   assignAnyOwned: (slotId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/any-owned`, { method: "PUT" }),
   slotRemoval: (slotId: string) => request<SlotRemovalPreview>(`/api/slots/${enc(slotId)}/removal`, { cache: "no-store" }),
@@ -129,9 +132,10 @@ export const api = {
     request<{ id: string }>("/api/inbox", sendImage("POST", image, { width: String(width), height: String(height) })),
   createDraft: (inboxId: string, payload: DraftPayload) => request<{ id: string }>(`/api/inbox/${enc(inboxId)}/drafts`, sendJson("POST", payload)),
   updateDraft: (draftId: string, payload: DraftPayload) => request<OkResponse>(`/api/drafts/${enc(draftId)}`, sendJson("PUT", payload)),
-  // owned は、アイテムだけの登録案のアイテムごとの所有（並びは登録案の items と同じ）
-  confirmDraft: (draftId: string, owned?: boolean[]) =>
-    request<ConfirmDraftResponse>(`/api/drafts/${enc(draftId)}/confirm`, sendJson("POST", owned === undefined ? undefined : { owned })),
+  // owned は、登録案のアイテムごとの所有（並びは登録案の items と同じ。コーデもアイテムだけも）。
+  // substitutes は、コーデの登録案で使う代用（使わない行は null）
+  confirmDraft: (draftId: string, input: ConfirmDraftInput = {}) =>
+    request<ConfirmDraftResponse>(`/api/drafts/${enc(draftId)}/confirm`, sendJson("POST", input)),
   discardDraft: (draftId: string) => request<OkResponse>(`/api/drafts/${enc(draftId)}/discard`, sendJson("POST")),
   discardInbox: (inboxId: string) => request<OkResponse>(`/api/inbox/${enc(inboxId)}/discard`, sendJson("POST")),
   separateInbox: (inboxId: string) => request<OkResponse>(`/api/inbox/${enc(inboxId)}/separate`, sendJson("POST")),

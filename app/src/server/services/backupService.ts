@@ -33,7 +33,7 @@ const COLUMNS: Record<BackupTable, readonly string[]> = {
   looks: ["id", "title", "source_account", "source_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "draft_id", "created_at", "note"],
   look_seasons: ["look_id", "season"],
   look_tags: ["look_id", "tag_key", "label", "position"],
-  slots: ["id", "look_id", "item_id", "substitute_item_id", "position", "any_owned"],
+  slots: ["id", "look_id", "item_id", "substitute_item_id", "position", "any_owned", "suggested_substitute_id", "suggested_at", "suggested_note"],
   worn_photos: ["id", "look_id", "image_key", "worn_on", "created_at"],
   product_images: ["url", "image_key", "image_url", "content_type", "bytes", "created_at"],
   wears: ["id", "worn_on", "look_id", "note", "actor", "created_at"],
@@ -116,9 +116,19 @@ const ROW_SCHEMAS = {
   }),
   look_seasons: z.strictObject({ look_id: id, season: z.enum(SEASONS) }),
   look_tags: z.strictObject({ look_id: id, tag_key: text.min(1), label: text.min(1), position: int }),
-  // any_owned は後から足した列。足す前に書き出したファイルには無いので、無ければ 0（印なし）にする
+  // any_owned と代用の候補（suggested_*）は後から足した列。足す前に書き出したファイルには無いので、無ければ 0（印なし）・null（候補なし）にする
   slots: z
-    .strictObject({ id, look_id: id, item_id: id, substitute_item_id: id.nullable(), position: int, any_owned: flag.default(0) })
+    .strictObject({
+      id,
+      look_id: id,
+      item_id: id,
+      substitute_item_id: id.nullable(),
+      position: int,
+      any_owned: flag.default(0),
+      suggested_substitute_id: id.nullable().default(null),
+      suggested_at: timestamp.nullable().default(null),
+      suggested_note: optText.default(null),
+    })
     .refine((r) => !(r.any_owned === 1 && r.substitute_item_id !== null), "「手持ちのどれか」の枠に代用のアイテムがある"),
   worn_photos: z.strictObject({ id, look_id: id, image_key: imageKey, worn_on: optText, created_at: timestamp }),
   product_images: z.strictObject({
@@ -256,7 +266,8 @@ function checkReferences(data: ValidBackup): void {
   for (const table of ["look_seasons", "look_tags", "slots", "worn_photos"] as const) {
     if (t[table].some((r) => !looks.has(String(r.look_id)))) throw broken(TABLE_LABEL[table]);
   }
-  if (t.slots.some((r) => !items.has(String(r.item_id)) || (r.substitute_item_id !== null && !items.has(String(r.substitute_item_id))))) {
+  const refersItem = (value: unknown) => value === null || items.has(String(value));
+  if (t.slots.some((r) => !items.has(String(r.item_id)) || !refersItem(r.substitute_item_id) || !refersItem(r.suggested_substitute_id))) {
     throw broken("枠");
   }
   if (t.wears.some((r) => r.look_id !== null && !looks.has(String(r.look_id)))) throw broken(TABLE_LABEL.wears);

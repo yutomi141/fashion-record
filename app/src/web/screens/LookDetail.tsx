@@ -45,6 +45,8 @@ function SlotRow({
   onToggle,
   onPickSub,
   onClearSub,
+  onUseSuggestion,
+  onDismissSuggestion,
   onOpenItem,
   onRemove,
 }: {
@@ -53,6 +55,8 @@ function SlotRow({
   onToggle: () => void;
   onPickSub: () => void;
   onClearSub: () => void;
+  onUseSuggestion: () => void;
+  onDismissSuggestion: () => void;
   onOpenItem: (itemId: string) => void;
   onRemove: () => void;
 }) {
@@ -93,6 +97,26 @@ function SlotRow({
           <button type="button" className="link" onClick={onPickSub} disabled={busy}>
             手持ちで代用する
           </button>
+        </div>
+      ) : null}
+      {/* AI の代用の候補。使うかは本人が決める（代用を決めた・お手本を所有にしたときはサーバーが消す） */}
+      {slot.suggestion && !replaced && !item.owned ? (
+        <div className="suggest-sub">
+          <ItemThumb item={slot.suggestion.item} className="thumb mini" />
+          <div className="suggest-sub-text">
+            <span>
+              代用の候補：<b>{itemPlain(slot.suggestion.item)}</b>
+            </span>
+            {slot.suggestion.note ? <span className="suggest-sub-note">{slot.suggestion.note}</span> : null}
+          </div>
+          <div className="suggest-sub-actions">
+            <button type="button" className="link" onClick={onUseSuggestion} disabled={busy}>
+              使う
+            </button>
+            <button type="button" className="link quiet" onClick={onDismissSuggestion} disabled={busy}>
+              外す
+            </button>
+          </div>
         </div>
       ) : null}
       {/* 所有の切り替え（右上）から離すため、左寄せの別の行に置く */}
@@ -556,6 +580,20 @@ function LookBody({ look }: { look: LookDetailData }) {
       const base = slot.item.owned ? "気になるに戻した" : "所有にした";
       showToast(clearedSubstitutes > 0 ? `${base}（代用を ${clearedSubstitutes} 件外した）` : base);
     });
+  // AI の代用の候補を、そのまま代用にする（代用の割り当てと同じ API。割り当てると候補は消える）
+  const useSuggestion = (slot: Slot) =>
+    run(async () => {
+      if (!slot.suggestion) return;
+      await api.assignSubstitute(slot.id, slot.suggestion.item.id);
+      notifyDataChanged();
+      showToast("候補を代用にした");
+    });
+  const dismissSuggestion = (slot: Slot) =>
+    run(async () => {
+      await api.dismissSubstituteSuggestion(slot.id);
+      notifyDataChanged();
+      showToast("代用の候補を外した");
+    });
   const clearSub = (slot: Slot) =>
     run(async () => {
       await api.clearSubstitute(slot.id);
@@ -727,6 +765,8 @@ function LookBody({ look }: { look: LookDetailData }) {
             onToggle={() => void toggleOwned(slot)}
             onPickSub={() => setSheet({ kind: "sub", slot })}
             onClearSub={() => void clearSub(slot)}
+            onUseSuggestion={() => void useSuggestion(slot)}
+            onDismissSuggestion={() => void dismissSuggestion(slot)}
             onOpenItem={setItemId}
             onRemove={() => void removeSlot(slot)}
           />

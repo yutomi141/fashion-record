@@ -174,7 +174,7 @@ describe("登録案の破棄と未整理の破棄", () => {
 });
 
 describe("AI 向けのツールの一覧と引数", () => {
-  it("13 のツールが出て、どれも入力スキーマと注釈を持つ", async () => {
+  it("15 のツールが出て、どれも入力スキーマと注釈を持つ", async () => {
     const key = await apiKey();
     const res = await SELF.fetch(`${BASE}/mcp`, {
       method: "POST",
@@ -191,7 +191,7 @@ describe("AI 向けのツールの一覧と引数", () => {
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
         "get_drafts", "get_inbox_image", "import_product_image", "list_activity", "list_inbox", "log_wear", "replace_item_image",
-        "save_drafts", "search_items", "search_looks", "search_wears", "set_look_tags", "suggest_discard_inbox",
+        "save_drafts", "search_items", "search_looks", "search_wears", "set_look_tags", "suggest_discard_inbox", "suggest_substitute", "update_look_cover",
       ].sort(),
     );
     const annotations = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
@@ -203,6 +203,8 @@ describe("AI 向けのツールの一覧と引数", () => {
     for (const name of ["save_drafts", "set_look_tags", "suggest_discard_inbox", "log_wear"]) {
       expect(annotations[name]?.readOnlyHint, name).toBe(false);
     }
+    expect(annotations.update_look_cover).toEqual({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+    expect(annotations.suggest_substitute).toEqual({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
     for (const t of tools) {
       expect(t.inputSchema.type).toBe("object");
       expect(typeof t.inputSchema.properties).toBe("object");

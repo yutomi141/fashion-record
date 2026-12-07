@@ -1,4 +1,5 @@
 import {
+  type Category,
   type DiscardReason,
   type DiscardSuggestion,
   type Draft,
@@ -457,22 +458,41 @@ export class InboxService {
   private async assertReferences(payloads: ParsedDraftPayload[], check: { items: boolean }): Promise<void> {
     const itemIds = new Set<string>();
     const imageKeys = new Set<string>();
+    // 代用の候補（AI の保存のときだけ確かめる。本人の保存では、AI が付けた候補をそのまま残し、確定のときに確かめ直す）
+    const suggestions: { model: { id: string } | { category: Category }; substituteId: string }[] = [];
     for (const payload of payloads) {
       for (const item of payload.items) {
         if ("existingItemId" in item) {
           if (check.items) itemIds.add(item.existingItemId);
         }
         else if (item.imageKey) imageKeys.add(item.imageKey);
+        if (check.items && payload.kind === "look" && "suggestedSubstituteId" in item && item.suggestedSubstituteId) {
+          itemIds.add(item.suggestedSubstituteId);
+          suggestions.push({
+            model: "existingItemId" in item ? { id: item.existingItemId } : { category: item.category },
+            substituteId: item.suggestedSubstituteId,
+          });
+        }
       }
     }
     if (itemIds.size === 0 && imageKeys.size === 0) return;
     const [itemResult, imageResult] = await this.db.batch([
-      this.db.prepare("SELECT id FROM items WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...itemIds])),
+      this.db.prepare("SELECT id, category, owned FROM items WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...itemIds])),
       this.db.prepare("SELECT image_key FROM product_images WHERE image_key IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...imageKeys])),
     ]);
-    const foundItems = new Set(((itemResult?.results ?? []) as { id: string }[]).map((r) => r.id));
+    const foundItems = new Map(((itemResult?.results ?? []) as { id: string; category: Category; owned: number }[]).map((r) => [r.id, r]));
     const missingItem = [...itemIds].find((id) => !foundItems.has(id));
     if (missingItem) throw new AppError(409, `登録済みのアイテム「${missingItem}」が見つからない。search_items か一覧で ID を確かめる`);
+    for (const { model, substituteId } of suggestions) {
+      const substitute = foundItems.get(substituteId);
+      const modelItem = "id" in model ? foundItems.get(model.id) : undefined;
+      const modelCategory = "id" in model ? modelItem?.category : model.category;
+      if (!substitute) continue;
+      if (substitute.owned !== 1) throw new AppError(409, `代用の候補「${substituteId}」は本人が所有していない。search_items の owned: true で探す`);
+      if ("id" in model && model.id === substituteId) throw new AppError(409, "代用の候補に、お手本のアイテムそのものは入れられない");
+      if (modelItem?.owned === 1) throw new AppError(409, `登録済みのアイテム「${modelItem.id}」は本人が所有しているので、代用の候補は要らない（suggestedSubstituteId を外す）`);
+      if (modelCategory !== substitute.category) throw new AppError(409, `代用の候補「${substituteId}」は、お手本と同じ種類のアイテムにする`);
+    }
     const foundImages = new Set(((imageResult?.results ?? []) as { image_key: string }[]).map((r) => r.image_key));
     const missingImage = [...imageKeys].find((key) => !foundImages.has(key));
     if (missingImage) throw new AppError(409, `商品画像「${missingImage}」は取り込まれていない。import_product_image が返したキーを使う`);

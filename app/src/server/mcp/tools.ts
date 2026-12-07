@@ -16,6 +16,7 @@ import {
   SEASONS,
   SEASON_LABEL,
 } from "../../shared/domain";
+import { findSameItem, similarItems } from "../../shared/itemMatch";
 import { AppError, notFound } from "../errors";
 import { ActivityQueries } from "../queries/activityQueries";
 import { InboxQueries } from "../queries/inboxQueries";
@@ -27,11 +28,21 @@ import { ItemService } from "../services/itemService";
 import { LookService } from "../services/lookService";
 import { type Fetcher, ProductImageImporter } from "../services/productImageImporter";
 import { buildSharedImageUrl, usableSecret } from "../services/sharedImageUrl";
+import { SubstituteService } from "../services/substituteService";
 import { WearService } from "../services/wearService";
-import { itemsDraftPayloadSchema, lookDraftPayloadSchema, parseTagQuery, parseWith } from "../validation";
+import {
+  LOOK_CROP_RULE,
+  type ParsedDraftPayload,
+  itemsDraftPayloadSchema,
+  lookDraftPayloadSchema,
+  parseTagQuery,
+  parseWith,
+  rectSchema,
+} from "../validation";
 
 // AI に公開するツール。
-// 削除・所有の変更・登録案の確定・メモの書き込みは公開しない。破棄は提案（suggest_discard_inbox）だけで、決めるのは本人。
+// 削除・所有の変更・登録案の確定・代用の割り当て・メモの書き込みは公開しない。破棄と代用は提案（suggest_discard_inbox・suggest_substitute・
+// 登録案の suggestedSubstituteId）だけで、決めるのは本人。
 // 引数は zod で検証し、誤りは日本語の文で isError として返す（handler.ts の callTool）
 
 export type ToolContext = {
@@ -285,6 +296,13 @@ const getInboxImage = defineTool({
   },
 });
 
+// 代用の候補の決め方（save_drafts の suggestedSubstituteId と suggest_substitute で共通）。
+// 代用の割り当て（SubstituteService.assign）と同じ条件にする（本人が「使う」を押すと、その割り当てを呼ぶため）
+const SUBSTITUTE_RULE =
+  "代用の候補は、お手本のアイテムを本人が持っていない（気になる）ときに、本人の手持ちで代わりに合わせられるもの。" +
+  "候補にできるのは、本人が所有しているアイテム（search_items の owned: true）で、お手本と同じ種類（category）のものだけ（トップスとインナーのような別の種類は不可）。" +
+  "色・形・素材・雰囲気が近いものを選ぶ。合うものが無ければ付けない。";
+
 // コーデか、アイテムだけかの判断の基準（save_drafts の説明と各項目の説明で共通）
 const DRAFT_KIND_RULE =
   "コーデか、アイテムだけかは画像を見て決める。人が着ている組み合わせの写真（インスタのコーデの投稿など）はコーデ（looks）にする。" +
@@ -300,7 +318,14 @@ const saveDrafts = defineTool({
     "アイテムだけの登録案は、確定してもアイテムだけを作成し、コーデは作成しない。1 枚に複数の商品が写っていれば、1 件の登録案（itemDrafts の要素 1 つ）に複数のアイテムを入れ、" +
     "アイテムごとに crop（その商品が写っている範囲）を付ける。アイテムの絵は、imageKey（取り込んだ商品画像）があればそれ、無ければ crop の範囲、crop も無ければ写真の全体になる。" +
     ITEM_IMAGE_RULE +
-    "アイテムだけの登録案には、名前・季節・タグ・コーデの切り抜き範囲・登録済みのアイテムの ID を入れない。所有かどうか（owned）は渡せない（確定の前に本人が選ぶ）。" +
+    "アイテムだけの登録案には、名前・季節・タグ・コーデの切り抜き範囲・登録済みのアイテムの ID を入れない。所有かどうか（owned）は、どちらの登録案にも渡せない（確定の前に本人が選ぶ）。" +
+    "保存の前に、各アイテムを search_items（brand・name）で探す。同じ商品がもう登録してあれば、書き直さずに existingItemId でそれを指す" +
+    "（アイテムだけの登録案は existingItemId を持てないので、そのアイテムを入れない）。" +
+    "ブランド・商品名・色の書き方が少しでも違うと（例: 色の「黒」と「ブラック」）、確定のときに別のアイテムが作られ、重複になる。" +
+    "結果の similarExisting に、似た登録済みのアイテムがある新しいアイテム（登録案ごとの items の位置 index と、似たアイテム）を返すので、同じ商品でないか確かめる。" +
+    `コーデの crop は表紙にする範囲。${LOOK_CROP_RULE}` +
+    `コーデの登録案のアイテム（新しいものも existingItemId のものも）には、任意で suggestedSubstituteId（代用の候補）を付けられる。${SUBSTITUTE_RULE}` +
+    "本人は確定の前に、候補を使うかを選ぶ。" +
     "1 枚に複数のコーデが写っていれば、コーデごとに looks の要素を分け、それぞれ別の切り抜き範囲を付ける。" +
     "同じ未整理に保存し直すと、AI が前に保存した未確定の登録案（コーデもアイテムだけも）を、渡した一式で置き換える（増えない）。同じ内容で 2 回呼んでも結果は変わらない。" +
     "更新番号（version）が古い場合、本人が修正した登録案がある場合、確定済みの登録案がある場合は拒否する。" +
@@ -348,15 +373,48 @@ const saveDrafts = defineTool({
   readOnly: false,
   run: async ({ inboxId, version, looks, itemDrafts, infoInboxId }, { env }) => {
     // 登録案は、コーデ → アイテムだけの順に並べて保存する
-    const result = await new InboxService(env.DB, env.IMAGES).saveAiDrafts(inboxId, version, [...(looks ?? []), ...(itemDrafts ?? [])], infoInboxId ?? null);
-    return {
-      ...result,
-      message: result.unchanged
+    const payloads = [...(looks ?? []), ...(itemDrafts ?? [])];
+    const result = await new InboxService(env.DB, env.IMAGES).saveAiDrafts(inboxId, version, payloads, infoInboxId ?? null);
+    const similar = await similarExistingOf(env.DB, payloads);
+    const similarCount = similar.reduce((sum, list) => sum + list.length, 0);
+    const messages = [
+      result.unchanged
         ? `前に保存した登録案と同じ内容のため、何も変えなかった（登録案 ${result.draftIds.length} 件、更新番号 ${result.version}）。`
         : `登録案を ${result.draftIds.length} 件保存した（更新番号 ${result.version}）。確定は本人がアプリで行う。`,
+    ];
+    if (similarCount > 0) {
+      messages.push(
+        `似た登録済みのアイテムがある新しいアイテムが ${similarCount} 点ある（similarExisting）。同じ商品でないか確かめる。` +
+          "同じ商品なら、コーデの登録案は existingItemId で指し、アイテムだけの登録案はそのアイテムを外して、保存し直す。",
+      );
+    }
+    return {
+      ...result,
+      // 登録案ごと（draftIds と同じ並び）の、似た登録済みのアイテムがある新しいアイテム
+      similarExisting: result.draftIds.map((draftId, i) => ({ draftId, kind: payloads[i]?.kind ?? "look", items: similar[i] ?? [] })),
+      message: messages.join(""),
     };
   },
 });
+
+// 似た登録済みのアイテム 1 つ。index は登録案の items の中の位置
+type SimilarExisting = { index: number; itemId: string; brand: string | null; name: string; color: string | null };
+
+// 登録案ごとに、新しいアイテムのうち、登録済みと同じ（ブランド・商品名・色が一致）ではないが似たアイテムがあるものを返す。
+// 似たものは画面の候補と同じ判定（similarItems）で、いちばん近い 1 つ。照合の相手は 1 回の問い合わせで読む
+async function similarExistingOf(db: D1Database, payloads: ParsedDraftPayload[]): Promise<SimilarExisting[][]> {
+  const hasNew = payloads.some((payload) => payload.items.some((item) => !("existingItemId" in item)));
+  if (!hasNew) return payloads.map(() => []);
+  const targets = await new ItemQueries(db).matchTargets();
+  return payloads.map((payload) =>
+    payload.items.flatMap((item, index): SimilarExisting[] => {
+      if ("existingItemId" in item || findSameItem(item, targets)) return [];
+      const closest = similarItems(item, targets, 1)[0];
+      if (!closest) return [];
+      return [{ index, itemId: closest.id, brand: closest.brand ?? null, name: closest.name, color: closest.color ?? null }];
+    }),
+  );
+}
 
 // ── 4. 商品画像の取り込み ──
 const ITEM_IMAGE_MESSAGE = { attached: "アイテムに画像を付けた。", already: "このアイテムには、すでにこの画像が付いている。", kept: "アイテムにはすでに別の画像があるため、変えなかった。" } as const;
@@ -446,7 +504,8 @@ const searchLooks = defineTool({
     "揃い具合は all（すべて）・complete（フルセット: すべての枠が所有か代用。代用には、アイテムを決めずに手持ちのどれかで合わせる枠（anyOwned）も含む）・oneLeft（あと 1 点）。" +
     `${TAG_NOTE}tag は 1 つだけ指定でき、全角半角・大文字小文字の違いは区別しない。` +
     "untagged を true にすると、タグの無いコーデだけを返す（本人が手で作ったタグ無しのコーデに、set_look_tags でタグを付けるときに使う）。" +
-    "各コーデのタグ・本人の着方のメモ（note）・着た回数（wearCount。着た日の数）・最後に着た日（lastWornOn）と、枠ごとのお手本のアイテム（所有かどうか）と代用のアイテムを返す。" +
+    "各コーデのタグ・本人の着方のメモ（note）・着た回数（wearCount。着た日の数）・最後に着た日（lastWornOn）と、" +
+    "枠ごとの ID（slotId。suggest_substitute に渡す）・お手本のアイテム（所有かどうか）・代用のアイテム・代用の候補（suggestedSubstitute）を返す。" +
     `新しい順に、既定で ${LOOK_SEARCH_DEFAULT} 件、最大 ${LOOK_SEARCH_MAX} 件まで返す。`,
   schema: z.strictObject(
     {
@@ -500,6 +559,8 @@ const searchLooks = defineTool({
         filledSlots: look.filled,
         remainingSlots: look.total - look.filled,
         items: look.slots.map((slot) => ({
+          // suggest_substitute に渡す枠の ID
+          slotId: slot.id,
           category: slot.item.category,
           categoryLabel: CATEGORY_LABEL[slot.item.category],
           model: { id: slot.item.id, brand: slot.item.brand, name: slot.item.name, color: slot.item.color, owned: slot.item.owned },
@@ -507,6 +568,10 @@ const searchLooks = defineTool({
           // 代用のアイテムを決めずに、手持ちのどれかで合わせる枠
           anyOwned: slot.anyOwned,
           filled: slot.item.owned || slot.substitute !== null || slot.anyOwned,
+          // AI が出した代用の候補（本人がまだ決めていないもの）
+          suggestedSubstitute: slot.suggestion
+            ? { id: slot.suggestion.item.id, brand: slot.suggestion.item.brand, name: slot.suggestion.item.name, color: slot.suggestion.item.color, note: slot.suggestion.note }
+            : null,
         })),
       })),
     };
@@ -522,7 +587,9 @@ const listActivity = defineTool({
     "同じ since で呼べば同じ結果になる。記録は 90 日で消える。" +
     "type は inbox_added（未整理の追加）・inbox_merged（2 枚をまとめた）・inbox_separated（分けた）・draft_saved（登録案の保存）・draft_confirmed（登録案の確定。作ったアイテムとコーデの ID を持つ）・" +
     "draft_discarded（登録案の破棄）・inbox_discarded（未整理の破棄）・item_created（アイテムを手で作成）・look_created（コーデを手で作成）・item_image_replaced（アイテムの画像の置き換え）・" +
-    "discard_suggested（破棄の提案）・look_tags_changed（タグの変更）・wear_logged（着た記録）。actor は owner（本人）か agent（AI）。",
+    "discard_suggested（破棄の提案）・look_tags_changed（タグの変更）・look_cover_changed（コーデの表紙の範囲の変更。detail に前後の範囲）・" +
+    "substitute_suggested（代用の候補。detail に枠の ID）・wear_logged（着た記録）。" +
+    "actor は owner（本人）か agent（AI）。",
   schema: z.strictObject(
     {
       since: z
@@ -615,6 +682,58 @@ const setLookTags = defineTool({
   run: async ({ lookId, add, remove }, { env }) => {
     const result = await new LookService(env.DB, env.IMAGES).changeTags(lookId, { add, remove }, "agent");
     return { ...result, message: result.changed ? "タグを変えた。" : "タグは変わらなかった（すでにその状態だった）。" };
+  },
+});
+
+// ── 9-2. コーデの表紙の範囲 ──
+const updateLookCover = defineTool({
+  name: "update_look_cover",
+  description:
+    "登録済みのコーデの表紙の範囲（コーデの写真の切り抜き範囲）を直す。本人がアプリの「切り抜きを直す」で行うのと同じ変更。" +
+    `crop は、コーデの写真の幅と高さに対する割合（0〜1）。${LOOK_CROP_RULE}` +
+    "前に枠（4:5）に合わせて上下や左右を削った範囲は、コーデ全体が入る範囲に取り直す。" +
+    "写真の無いコーデ（本人が自分で組んだもの。表紙は服を並べた絵）には使えない。変更は操作の記録（look_cover_changed）に前後の範囲とともに残る。",
+  schema: z.strictObject(
+    {
+      lookId: idArg("lookId").describe("コーデの ID（search_looks の id）"),
+      crop: rectSchema.describe("表紙にする範囲（コーデの写真の幅と高さに対する割合 0〜1）"),
+    },
+    { error: unknownKeys },
+  ),
+  readOnly: false,
+  run: async ({ lookId, crop }, { env }) => {
+    const result = await new LookService(env.DB, env.IMAGES).setCrop(lookId, crop, "agent");
+    return { ...result, message: "コーデの表紙の範囲を変えた。" };
+  },
+});
+
+// ── 9-3. 代用の候補 ──
+const suggestSubstitute = defineTool({
+  name: "suggest_substitute",
+  description:
+    "登録済みのコーデの枠に、代用の候補（本人の手持ちのアイテム）を出す。代用にはしない。使うか外すかは本人がアプリで決める。" +
+    SUBSTITUTE_RULE +
+    "出せるのは、お手本を所有しておらず、代用も「手持ちのどれか」（anyOwned）も付いていない枠だけ。" +
+    "枠の ID は search_looks の items[].slotId。同じ枠にもう一度出すと、前の候補を置き換える。" +
+    "本人が代用を決めた・お手本を所有にした・候補のアイテムの所有を外したときは、候補は消える。出した候補は search_looks の suggestedSubstitute に出る。",
+  schema: z.strictObject(
+    {
+      slotId: idArg("slotId").describe("枠の ID（search_looks の items[].slotId）"),
+      itemId: idArg("itemId").describe("代用の候補にする、本人が所有しているアイテムの ID（search_items の owned: true で探す）"),
+      note: z
+        .string({ error: "note は文字で渡す" })
+        .trim()
+        .max(LIMITS.note, `note は ${LIMITS.note} 文字までにする`)
+        .optional()
+        .transform((v) => (v ? v : null))
+        .describe(`なぜ合うかの短い補足（任意、${LIMITS.note} 文字まで）。本人の画面に候補と一緒に出る`),
+    },
+    { error: unknownKeys },
+  ),
+  readOnly: false,
+  run: async ({ slotId, itemId, note }, { env }) => {
+    const result = await new SubstituteService(env.DB).suggest(slotId, itemId, note, "agent");
+    return { ...result, message: "代用の候補を出した。使うかは本人がアプリで決める。" };
   },
 });
 
@@ -772,6 +891,8 @@ export const TOOLS: Tool[] = [
   searchItems,
   searchLooks,
   setLookTags,
+  updateLookCover,
+  suggestSubstitute,
   suggestDiscardInbox,
   logWear,
   searchWears,

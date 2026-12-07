@@ -351,3 +351,75 @@ describe("アイテムだけの登録案の確定", () => {
     expect(await count("items WHERE name = '破棄済み'")).toBe(0);
   });
 });
+
+describe("コーデの登録案の所有の選択", () => {
+  // 本人が手でコーデの登録案を作る
+  async function ownerLookDraft(inboxId: string, over: Partial<LookDraftPayload> = {}): Promise<string> {
+    const res = await json("POST", `/api/inbox/${inboxId}/drafts`, look(over));
+    expect(res.status, await res.clone().text()).toBe(201);
+    return idOf(res);
+  }
+
+  it("新しいアイテムは選んだとおり所有・気になるで作り、省いたものは気になる", async () => {
+    const draftId = await ownerLookDraft(await uploadInbox(), {
+      items: [
+        { category: "tops", name: "コーデ所有A" },
+        { category: "pants", name: "コーデ気になるB" },
+      ],
+    });
+    expect((await confirm(draftId, [true, false])).kind).toBe("look");
+    expect((await itemByName("コーデ所有A"))?.owned).toBe(1);
+    expect((await itemByName("コーデ気になるB"))?.owned).toBe(0);
+
+    const other = await ownerLookDraft(await uploadInbox(), { items: [{ category: "bag", name: "コーデ省略C" }] });
+    await confirm(other);
+    expect((await itemByName("コーデ省略C"))?.owned).toBe(0);
+  });
+
+  it("同じ商品として使う既存のアイテムと、登録済みを指す行は、所有を選べば所有にし、気になるでも所有を外さない", async () => {
+    const matched = await idOf(await json("POST", "/api/items", { category: "outer", brand: "A", name: "一致コート", color: "黒", owned: false }));
+    const pointed = await idOf(await json("POST", "/api/items", { category: "shoes", name: "指す靴", owned: false }));
+    const kept = await idOf(await json("POST", "/api/items", { category: "bag", name: "所有のバッグ", owned: true }));
+    const draftId = await ownerLookDraft(await uploadInbox(), {
+      items: [
+        { category: "outer", brand: "Ａ", name: "一致コート", color: "黒" },
+        { existingItemId: pointed },
+        { existingItemId: kept },
+      ],
+    });
+    await confirm(draftId, [true, true, false]);
+    const owned = async (id: string) => (await env.DB.prepare("SELECT owned FROM items WHERE id = ?1").bind(id).first<{ owned: number }>())?.owned;
+    expect(await count("items WHERE name = '一致コート'")).toBe(1);
+    expect(await owned(matched)).toBe(1);
+    expect(await owned(pointed)).toBe(1);
+    expect(await owned(kept)).toBe(1);
+  });
+
+  it("所有の指定の数が合わなければ、何も作成せずに 409 を返す", async () => {
+    const inboxId = await uploadInbox();
+    const draftId = await ownerLookDraft(inboxId, { title: "数違いコーデ", items: [{ category: "tops", name: "コーデ数違い" }] });
+    const res = await json("POST", `/api/drafts/${draftId}/confirm`, { owned: [true, false] });
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toContain("所有の指定と合わない");
+    expect(await count("items WHERE name = 'コーデ数違い'")).toBe(0);
+    expect(await count("looks WHERE title = '数違いコーデ'")).toBe(0);
+  });
+
+  it("所有にした既存のアイテムをお手本にしている、ほかのコーデの枠の代用と「手持ちのどれか」を解除する", async () => {
+    const model = await idOf(await json("POST", "/api/items", { category: "tops", brand: "B", name: "お手本カーデ", color: "白", owned: false }));
+    const sub = await idOf(await json("POST", "/api/items", { category: "tops", name: "手持ちのカーデ", owned: true }));
+    const first = await idOf(await json("POST", "/api/looks", { title: "代用の枠", seasons: ["winter"], itemIds: [model] }));
+    const second = await idOf(await json("POST", "/api/looks", { title: "手持ちの枠", seasons: ["winter"], itemIds: [model] }));
+    const slotOf = async (lookId: string) => (await env.DB.prepare("SELECT id FROM slots WHERE look_id = ?1").bind(lookId).first<{ id: string }>())?.id;
+    expect((await json("PUT", `/api/slots/${await slotOf(first)}/substitute`, { itemId: sub })).status).toBe(200);
+    await env.DB.prepare("UPDATE slots SET any_owned = 1 WHERE look_id = ?1").bind(second).run();
+
+    const draftId = await ownerLookDraft(await uploadInbox(), { items: [{ category: "tops", brand: "B", name: "お手本カーデ", color: "白" }] });
+    await confirm(draftId, [true]);
+    const slots = await env.DB.prepare("SELECT substitute_item_id, any_owned FROM slots WHERE look_id IN (?1, ?2)").bind(first, second).all();
+    expect(slots.results).toEqual([
+      { substitute_item_id: null, any_owned: 0 },
+      { substitute_item_id: null, any_owned: 0 },
+    ]);
+  });
+});

@@ -1,6 +1,7 @@
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import {
   CATEGORY_LABEL,
+  type ConfirmDraftInput,
   type ConfirmDraftResponse,
   DRAFT_KIND_LABEL,
   type Draft,
@@ -15,11 +16,11 @@ import {
   imageUrl,
 } from "../../shared/domain";
 import { findSameItem, isIdentified, similarItems } from "../../shared/itemMatch";
-import { CroppedImage } from "../components/CroppedImage";
+import { CoverImage } from "../components/CroppedImage";
 import { Sheet } from "../components/Sheet";
 import { ItemThumb, StatusMessage, itemPlain, itemSpec } from "../components/parts";
 import { api, errorText } from "../lib/api";
-import { type ItemsById, itemsById } from "../lib/draftItems";
+import { type ItemsById, type KnownItem, itemsById } from "../lib/draftItems";
 import { notifyDataChanged, showToast, useDataVersion, useLoad, useRefreshOnReturn } from "../lib/hooks";
 import { uploadToInbox } from "../lib/inboxUpload";
 import { currentSeason } from "../lib/season";
@@ -60,24 +61,92 @@ function imagesFromPaste(data: DataTransfer | null): File[] {
   return [...data.files].filter((file) => file.type.startsWith("image/")).map((file) => pastedFile(file, file.type));
 }
 
-// 登録案の 1 行（アイテム）
-function DraftItemRow({ item, items, shotUrl }: { item: DraftItem; items: ItemsById; shotUrl: string | null }) {
+// 所有／気になるの札。登録済みで所有のアイテムを使う行は、気になるを選んでも所有のまま（所有は外さない）なので、所有で止める
+function OwnToggle({ owned, keptOwned, disabled, onToggle }: { owned: boolean; keptOwned: boolean; disabled: boolean; onToggle: () => void }) {
+  const shown = owned || keptOwned;
+  return (
+    <button type="button" className={`status ${shown ? "own" : ""}`} aria-pressed={shown} onClick={onToggle} disabled={disabled || keptOwned}>
+      {shown ? "所有" : "気になる"}
+    </button>
+  );
+}
+
+// 似た登録済みのアイテムの知らせ（ブランド・名前・色の 3 つが一致しないときだけ）。いちばん近い 1 つの名前を出す。
+// コーデの登録案は「直す」で登録済みのアイテムを選べる。アイテムだけの登録案は選べないので、
+// 3 つをそろえる（登録済みの側も 3 つ入っているときだけ）か、行を外すように書く
+function SimilarHint({ item, list, itemsOnly }: { item: NewItemInput; list: KnownItem[]; itemsOnly: boolean }) {
+  const closest = similarItems(item, list, 1)[0];
+  if (!closest) return null;
+  const name = itemPlain(closest);
+  const howTo = !itemsOnly
+    ? "同じものなら「直す」で選ぶ"
+    : isIdentified(closest)
+      ? "同じものなら「直す」でブランド・名前・色をそろえると、登録済みのものを使う"
+      : "同じものなら「直す」でこの行を外し、登録済みのものを使う";
+  return (
+    <div className="field-note similar-note">
+      似た登録済みのアイテム「{name}」がある。{howTo}
+    </div>
+  );
+}
+
+// AI の代用の候補を使うかの印。お手本を所有にした行では出さない（確定のときも付けない）
+function SuggestedSubstitute({ item, checked, disabled, onToggle }: { item: KnownItem; checked: boolean; disabled: boolean; onToggle: () => void }) {
+  return (
+    <label className="draft-sub">
+      <input type="checkbox" checked={checked} onChange={onToggle} disabled={disabled} />
+      <ItemThumb item={item} className="thumb mini" />
+      <span>
+        代用の候補：<b>{itemPlain(item)}</b>
+      </span>
+    </label>
+  );
+}
+
+type DraftItemRowProps = {
+  item: DraftItem;
+  items: ItemsById;
+  shotUrl: string | null;
+  owned: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+  // 代用の候補を使うか
+  useSuggested: boolean;
+  onToggleSuggested: () => void;
+};
+
+// コーデの登録案の 1 行（アイテム）と、その所有の札・代用の候補
+function DraftItemRow(props: DraftItemRowProps) {
+  const { item, items, owned, disabled, useSuggested, onToggleSuggested } = props;
+  // 候補は、所有しているアイテムのときだけ出す（所有を外したものは、確定のときにも付かない）
+  const suggested = item.suggestedSubstituteId ? items.get(item.suggestedSubstituteId) : undefined;
+  const keptOwned = "existingItemId" in item ? items.get(item.existingItemId)?.owned === true : findSameItem(item, [...items.values()])?.owned === true;
+  const showSuggestion = suggested?.owned === true && !owned && !keptOwned;
+  return (
+    <>
+      <DraftItemMain {...props} />
+      {showSuggestion && suggested ? <SuggestedSubstitute item={suggested} checked={useSuggested} disabled={disabled} onToggle={onToggleSuggested} /> : null}
+    </>
+  );
+}
+
+function DraftItemMain({ item, items, shotUrl, owned, disabled, onToggle }: DraftItemRowProps) {
   if ("existingItemId" in item) {
     const known = items.get(item.existingItemId);
     return (
-      <div className="draft-row">
+      <div className="draft-row with-status">
         {known ? <ItemThumb item={known} /> : <div className="thumb">画像なし</div>}
         <div className="item-info">
           <div className="item-cat">{known ? `${CATEGORY_LABEL[known.category]}・登録済みのアイテム` : "登録済みのアイテム"}</div>
           <div className="item-name">{known ? itemPlain(known) : "見つからない（直す画面で外す）"}</div>
           {known ? <div className="item-spec">{itemSpec(known)}</div> : null}
         </div>
+        <OwnToggle owned={owned} keptOwned={known?.owned === true} disabled={disabled || !known} onToggle={onToggle} />
       </div>
     );
   }
   const list = [...items.values()];
   const same = findSameItem(item, list);
-  const hasSimilar = !same && !isIdentified(item) && similarItems(item, list).length > 0;
   // 画像: 取り込んだ商品画像 → スクショの中の範囲 → 同じとみなす登録済みのアイテムの画像
   const thumb = item.imageKey
     ? { imageUrl: imageUrl(item.imageKey), crop: null }
@@ -86,8 +155,9 @@ function DraftItemRow({ item, items, shotUrl }: { item: DraftItem; items: ItemsB
       : same?.imageUrl
         ? same
         : null;
+  const keptOwned = same?.owned === true;
   return (
-    <div className="draft-row">
+    <div className="draft-row with-status">
       {thumb ? <ItemThumb item={thumb} /> : <div className="thumb">画像なし</div>}
       <div className="item-info">
         <div className="item-cat">{[CATEGORY_LABEL[item.category], item.subcategory].filter(Boolean).join("・")}</div>
@@ -96,9 +166,15 @@ function DraftItemRow({ item, items, shotUrl }: { item: DraftItem; items: ItemsB
           {item.name}
         </div>
         <div className="item-spec">{itemSpec({ color: item.color ?? null, size: item.size ?? null, price: item.price ?? null })}</div>
-        {same ? <div className="field-note">登録済みの「{itemPlain(same)}」と同じアイテムとして登録する</div> : null}
-        {hasSimilar ? <div className="field-note">似た登録済みのアイテムがある。「直す」で同じものを選べる</div> : null}
+        {same ? (
+          <div className="field-note">
+            登録済みの「{itemPlain(same)}」と同じアイテムとして登録する{keptOwned ? "（所有のまま）" : ""}
+          </div>
+        ) : (
+          <SimilarHint item={item} list={list} itemsOnly={false} />
+        )}
       </div>
+      <OwnToggle owned={owned} keptOwned={keptOwned} disabled={disabled} onToggle={onToggle} />
     </div>
   );
 }
@@ -111,8 +187,8 @@ type DraftViewProps = {
   failure: Failure;
   onEdit: () => void;
   onDiscard: () => void;
-  // owned は、アイテムだけの登録案のアイテムごとの所有
-  onConfirm: (owned?: boolean[]) => void;
+  // 所有（アイテムごと）と、コーデの登録案で使う代用
+  onConfirm: (input?: ConfirmDraftInput) => void;
 };
 
 // 登録案の失敗の文と、直す・破棄・登録のボタン（コーデとアイテムだけで共通）
@@ -163,7 +239,8 @@ function ItemsDraftRow({
   disabled: boolean;
   onToggle: () => void;
 }) {
-  const same = findSameItem(item, [...items.values()]);
+  const list = [...items.values()];
+  const same = findSameItem(item, list);
   // 同じ商品の既存のアイテムに画像があれば、その画像のまま（付け替えない）なので、既存の画像を出す
   const picture = same?.imageUrl
     ? same
@@ -172,7 +249,6 @@ function ItemsDraftRow({
       : { imageUrl: shotUrl, crop: item.crop ?? null };
   // 登録済みと同じ商品で、すでに所有なら、気になるを選んでも所有のまま（所有は外さない）
   const keptOwned = same?.owned === true;
-  const shownOwned = owned || keptOwned;
   return (
     <div className="draft-row with-status">
       <ItemThumb item={picture} />
@@ -187,25 +263,26 @@ function ItemsDraftRow({
           <div className="field-note">
             登録済みの「{itemPlain(same)}」と同じ商品のため、新しく作らずに既存のものを使う{keptOwned ? "（所有のまま）" : ""}
           </div>
-        ) : null}
+        ) : (
+          <SimilarHint item={item} list={list} itemsOnly />
+        )}
       </div>
-      <button
-        type="button"
-        className={`status ${shownOwned ? "own" : ""}`}
-        aria-pressed={shownOwned}
-        onClick={onToggle}
-        disabled={disabled || keptOwned}
-      >
-        {shownOwned ? "所有" : "気になる"}
-      </button>
+      <OwnToggle owned={owned} keptOwned={keptOwned} disabled={disabled} onToggle={onToggle} />
     </div>
   );
 }
 
+// アイテムごとの切り替え（所有・代用の候補を使わない、など）。初期値はすべて false。
+// 登録案が直されて点数が変わったら、選び直す
+function useRowFlags(count: number): [boolean[], (index: number) => void] {
+  const [owned, setOwned] = useState<boolean[]>(() => Array.from({ length: count }, () => false));
+  const current = Array.from({ length: count }, (_, index) => (owned.length === count ? owned[index] === true : false));
+  const toggle = (index: number) => setOwned(current.map((value, i) => (i === index ? !value : value)));
+  return [current, toggle];
+}
+
 function ItemsDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard, onConfirm, payload }: DraftViewProps & { payload: ItemsDraftPayload }) {
-  // アイテムごとの所有。初期値は気になる。登録案が直されて点数が変わったら、選び直す
-  const [owned, setOwned] = useState<boolean[]>(() => payload.items.map(() => false));
-  const current = payload.items.map((_, index) => (owned.length === payload.items.length ? owned[index] === true : false));
+  const [current, toggle] = useRowFlags(payload.items.length);
   if (draft.status === "confirmed") {
     return (
       <div className="proposal done">
@@ -218,7 +295,6 @@ function ItemsDraftView({ draft, entry, items, acting, failure, onEdit, onDiscar
     );
   }
   const busy = acting !== null;
-  const toggle = (index: number) => setOwned(current.map((value, i) => (i === index ? !value : value)));
   return (
     <div className="proposal">
       <div className="proposal-title">アイテムだけ {payload.items.length} 点</div>
@@ -238,12 +314,16 @@ function ItemsDraftView({ draft, entry, items, acting, failure, onEdit, onDiscar
         />
       ))}
       <p className="field-note">持っている物は「気になる」を押して「所有」にする。内容の修正と、要らないアイテムを外すのは「直す」で行う。</p>
-      <DraftActions draft={draft} acting={acting} failure={failure} onEdit={onEdit} onDiscard={onDiscard} onConfirm={() => onConfirm(current)} />
+      <DraftActions draft={draft} acting={acting} failure={failure} onEdit={onEdit} onDiscard={onDiscard} onConfirm={() => onConfirm({ owned: current })} />
     </div>
   );
 }
 
 function LookDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard, onConfirm, payload }: DraftViewProps & { payload: LookDraftPayload }) {
+  // 所有（初期値は気になる）
+  const [current, toggle] = useRowFlags(payload.items.length);
+  // 代用の候補を使わない行（初期値は、すべて使う）
+  const [skipped, toggleSkipped] = useRowFlags(payload.items.length);
   if (draft.status === "confirmed") {
     return (
       <div className="proposal done">
@@ -257,6 +337,7 @@ function LookDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard
       </div>
     );
   }
+  const busy = acting !== null;
   return (
     <div className="proposal">
       {entry.imageUrl ? (
@@ -270,7 +351,7 @@ function LookDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard
           </div>
           <figure>
             <div className="look-photo">
-              <CroppedImage src={entry.imageUrl} crop={payload.crop} fit="cover" alt="切り抜き後" />
+              <CoverImage src={entry.imageUrl} crop={payload.crop} alt="切り抜き後" />
             </div>
             <figcaption>切り抜き後</figcaption>
           </figure>
@@ -284,10 +365,35 @@ function LookDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard
         <span>{draft.editedByOwner ? "自分で作成・修正" : "AI が作成"}</span>
       </div>
       {payload.items.map((item, index) => (
-        <DraftItemRow key={index} item={item} items={items} shotUrl={entry.imageUrl} />
+        <DraftItemRow
+          key={index}
+          item={item}
+          items={items}
+          shotUrl={entry.imageUrl}
+          owned={current[index] === true}
+          disabled={busy}
+          onToggle={() => toggle(index)}
+          useSuggested={skipped[index] !== true}
+          onToggleSuggested={() => toggleSkipped(index)}
+        />
       ))}
-      <p className="field-note">要らないアイテムは「直す」で外せる。外したアイテムは登録されない。</p>
-      <DraftActions draft={draft} acting={acting} failure={failure} onEdit={onEdit} onDiscard={onDiscard} onConfirm={() => onConfirm()} />
+      <p className="field-note">
+        持っている物は「気になる」を押して「所有」にする。代用の候補は、印を外すと使わない。要らないアイテムは「直す」で外せる（外したアイテムは登録されない）。
+      </p>
+      <DraftActions
+        draft={draft}
+        acting={acting}
+        failure={failure}
+        onEdit={onEdit}
+        onDiscard={onDiscard}
+        onConfirm={() =>
+          onConfirm({
+            owned: current,
+            // 印を付けたままの候補だけを送る。所有にした行の候補はサーバーが付けない
+            substitutes: payload.items.map((item, index) => (skipped[index] === true ? null : (item.suggestedSubstituteId ?? null))),
+          })
+        }
+      />
     </div>
   );
 }
@@ -445,8 +551,8 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
     }
   }
 
-  const confirmDraft = (draft: Draft, owned?: boolean[]) =>
-    act(draft.id, "confirm", async () => confirmedMessage(draft, await api.confirmDraft(draft.id, owned)));
+  const confirmDraft = (draft: Draft, input?: ConfirmDraftInput) =>
+    act(draft.id, "confirm", async () => confirmedMessage(draft, await api.confirmDraft(draft.id, input)));
 
   const discardDraft = (draft: Draft) => {
     if (!window.confirm(`登録案「${draftName(draft)}」を破棄する？元に戻せない。`)) return;
@@ -623,7 +729,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
                 failure={failure}
                 onEdit={() => setEditing({ kind: "edit", entryId: entry.id, draftId: draft.id })}
                 onDiscard={() => discardDraft(draft)}
-                onConfirm={(owned) => void confirmDraft(draft, owned)}
+                onConfirm={(input) => void confirmDraft(draft, input)}
               />
             ))}
             {entry.infoShots.map((shot) => (

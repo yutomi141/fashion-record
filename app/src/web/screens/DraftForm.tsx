@@ -19,7 +19,7 @@ import {
 } from "../../shared/domain";
 import { findSameItem, isIdentified, similarItems } from "../../shared/itemMatch";
 import { CropEditor } from "../components/CropEditor";
-import { CroppedImage } from "../components/CroppedImage";
+import { CoverImage } from "../components/CroppedImage";
 import { TagEditor } from "../components/TagEditor";
 import { ItemThumb, RestoredNote, itemPlain, itemSpec } from "../components/parts";
 import type { ItemsById, KnownItem } from "../lib/draftItems";
@@ -37,18 +37,25 @@ type NewFields = {
   productUrl: string;
   crop: Rect | null;
   imageKey: string | null;
+  // AI の代用の候補（コーデの登録案だけ）。行の種類を変えたら外す
+  suggestedSubstituteId: string | null;
 };
-// 登録案の 1 行。登録済みのアイテムを選んだ行は、選ぶ前の入力（previous）を覚えておき、選び直せるようにする
-type Row = { key: number; kind: "new"; fields: NewFields } | { key: number; kind: "existing"; itemId: string; previous: NewFields | null };
+// 登録案の 1 行。登録済みのアイテムを選んだ行は、選ぶ前の入力（previous）を覚えておき、選び直せるようにする。
+// 登録済みのアイテムを選んでも代用の候補は残す（「これと同じ」は同じ服を指すため）
+type Row =
+  | { key: number; kind: "new"; fields: NewFields }
+  | { key: number; kind: "existing"; itemId: string; previous: NewFields | null; suggestedSubstituteId: string | null };
 
 let nextKey = 0;
 const blankFields = (category: Category = "tops"): NewFields => ({
-  category, subcategory: "", brand: "", name: "", color: "", size: "", price: "", productUrl: "", crop: null, imageKey: null,
+  category, subcategory: "", brand: "", name: "", color: "", size: "", price: "", productUrl: "", crop: null, imageKey: null, suggestedSubstituteId: null,
 });
 const newRow = (fields: NewFields): Row => ({ key: nextKey++, kind: "new", fields });
 
 function rowFromDraft(item: DraftItem): Row {
-  if ("existingItemId" in item) return { key: nextKey++, kind: "existing", itemId: item.existingItemId, previous: null };
+  if ("existingItemId" in item) {
+    return { key: nextKey++, kind: "existing", itemId: item.existingItemId, previous: null, suggestedSubstituteId: item.suggestedSubstituteId ?? null };
+  }
   return newRow({
     category: item.category,
     subcategory: item.subcategory ?? "",
@@ -60,8 +67,12 @@ function rowFromDraft(item: DraftItem): Row {
     productUrl: item.productUrl ?? "",
     crop: item.crop ?? null,
     imageKey: item.imageKey ?? null,
+    suggestedSubstituteId: item.suggestedSubstituteId ?? null,
   });
 }
+
+// 代用の候補があれば、登録案の行に付ける（無ければ項目ごと省く）
+const withSuggestion = (id: string | null) => (id ? { suggestedSubstituteId: id } : {});
 
 const isUrl = (v: string) => v === "" || /^https?:\/\//.test(v);
 const trimmed = (v: string) => v.trim() || null;
@@ -158,13 +169,20 @@ function restoreFields(value: unknown): NewFields | null {
     productUrl: text("productUrl"),
     crop: isRect(value.crop) ? value.crop : null,
     imageKey: typeof value.imageKey === "string" ? value.imageKey : null,
+    suggestedSubstituteId: typeof value.suggestedSubstituteId === "string" ? value.suggestedSubstituteId : null,
   };
 }
 
 function restoreRow(value: unknown): Row | null {
   if (!isObject(value)) return null;
   if (value.kind === "existing" && typeof value.itemId === "string") {
-    return { key: nextKey++, kind: "existing", itemId: value.itemId, previous: value.previous === null ? null : restoreFields(value.previous) };
+    return {
+      key: nextKey++,
+      kind: "existing",
+      itemId: value.itemId,
+      previous: value.previous === null ? null : restoreFields(value.previous),
+      suggestedSubstituteId: typeof value.suggestedSubstituteId === "string" ? value.suggestedSubstituteId : null,
+    };
   }
   if (value.kind !== "new") return null;
   const fields = restoreFields(value.fields);
@@ -195,21 +213,34 @@ function sanitizeDraftFields(raw: unknown, initial: DraftFields, editing: boolea
 // 書きかけを比べるときは、行の番号（画面の中だけで使う key）を見ない
 const withoutKeys = (fields: DraftFields) => ({ ...fields, rows: fields.rows.map(({ key: _key, ...row }) => row) });
 
-// 同じアイテムの判定の、入力中の行への表示
-// onPick が無い場合（アイテムだけの登録案）は、登録済みのアイテムを選ぶ候補を出さない
+// 同じアイテムの判定の、入力中の行への表示。
+// 3 つが一致すれば同じアイテムにする。一致しなくても似たものがあれば候補を出す（書き方の違いで重複を作らないように）。
+// onPick が無い場合（アイテムだけの登録案）は選べないので、いちばん近いものの名前と、そろえ方だけを出す
 function MatchHint({ fields, items, onPick }: { fields: NewFields; items: KnownItem[]; onPick?: (item: KnownItem) => void }) {
   if (!fields.name.trim() && !fields.brand.trim()) return null;
-  if (isIdentified(fieldsIdentity(fields))) {
+  const identified = isIdentified(fieldsIdentity(fields));
+  if (identified) {
     const same = findSameItem(fieldsIdentity(fields), items);
-    if (!same) return null;
-    return <p className="field-note">登録済みの「{itemPlain(same)}」と同じアイテムとして登録する（サイズは登録済みのまま）。</p>;
+    if (same) return <p className="field-note">登録済みの「{itemPlain(same)}」と同じアイテムとして登録する（サイズは登録済みのまま）。</p>;
   }
-  if (!onPick) return null;
   const similar = similarItems({ ...fieldsIdentity(fields), category: fields.category }, items);
   if (similar.length === 0) return null;
+  if (!onPick) {
+    const closest = similar[0] as KnownItem;
+    return (
+      <p className="field-note">
+        似た登録済みのアイテム「{itemPlain(closest)}」がある。
+        {isIdentified(closest) ? "同じものなら、ブランド・名前・色をそろえると登録済みのものを使う。" : "同じものなら、この行を外して登録済みのものを使う。"}
+      </p>
+    );
+  }
   return (
     <div className="candidates">
-      <p className="field-note">ブランド・名前・色のどれかが空なので、自動では同じアイテムにしない。同じものがあれば選ぶ。</p>
+      <p className="field-note">
+        {identified
+          ? "ブランド・名前・色の書き方が登録済みと違うと、別のアイテムとして登録する。同じものがあれば選ぶ。"
+          : "ブランド・名前・色のどれかが空なので、自動では同じアイテムにしない。同じものがあれば選ぶ。"}
+      </p>
       {similar.map((item) => (
         <div className="pick with-action" key={item.id}>
           <ItemThumb item={item} />
@@ -263,8 +294,15 @@ export function DraftForm({
   const [sending, setSending] = useState(false);
   const known = [...items.values()];
 
+  // 種類を変えた行は別の服になるので、代用の候補（お手本と同じ種類のもの）を外す
   const patchFields = (key: number, patch: Partial<NewFields>) =>
-    setRows((list) => list.map((row) => (row.key === key && row.kind === "new" ? { ...row, fields: { ...row.fields, ...patch } } : row)));
+    setRows((list) =>
+      list.map((row) => {
+        if (row.key !== key || row.kind !== "new") return row;
+        const changedKind = patch.category !== undefined && patch.category !== row.fields.category;
+        return { ...row, fields: { ...row.fields, ...patch, ...(changedKind ? { suggestedSubstituteId: null } : {}) } };
+      }),
+    );
   const replaceRow = (key: number, next: Row) => setRows((list) => list.map((row) => (row.key === key ? next : row)));
   const removeRow = (key: number) => setRows((list) => list.filter((row) => row.key !== key));
   const toggleSeason = (season: Season) =>
@@ -308,12 +346,12 @@ export function DraftForm({
     const converted: DraftItem[] = [];
     for (const [index, row] of rows.entries()) {
       if (row.kind === "existing") {
-        converted.push({ existingItemId: row.itemId });
+        converted.push({ existingItemId: row.itemId, ...withSuggestion(row.suggestedSubstituteId) });
         continue;
       }
       const item = toItem(row.fields, index);
       if (typeof item === "string") return setError(item);
-      converted.push(item);
+      converted.push({ ...item, ...withSuggestion(row.fields.suggestedSubstituteId) });
     }
     const chosen = converted.flatMap((item) => ("existingItemId" in item ? [item.existingItemId] : []));
     if (new Set(chosen).size !== chosen.length) return setError("同じ登録済みのアイテムを 2 回選んでいる");
@@ -403,11 +441,16 @@ export function DraftForm({
             ) : null}
           </legend>
           {row.kind === "existing" ? (
-            <ExistingRow
-              item={items.get(row.itemId) ?? null}
-              canRevert={row.previous !== null}
-              onRevert={() => row.previous && replaceRow(row.key, { key: row.key, kind: "new", fields: row.previous })}
-            />
+            <>
+              <ExistingRow
+                item={items.get(row.itemId) ?? null}
+                canRevert={row.previous !== null}
+                onRevert={() =>
+                  row.previous && replaceRow(row.key, { key: row.key, kind: "new", fields: { ...row.previous, suggestedSubstituteId: row.suggestedSubstituteId } })
+                }
+              />
+              {itemsOnly ? null : <SuggestionNote itemId={row.suggestedSubstituteId} items={items} />}
+            </>
           ) : (
             <>
               <NewItemThumb fields={row.fields} shotUrl={shotUrl} wholeShot={itemsOnly} />
@@ -466,8 +509,14 @@ export function DraftForm({
               <MatchHint
                 fields={row.fields}
                 items={known}
-                onPick={itemsOnly ? undefined : (item) => replaceRow(row.key, { key: row.key, kind: "existing", itemId: item.id, previous: row.fields })}
+                onPick={
+                  itemsOnly
+                    ? undefined
+                    : (item) =>
+                        replaceRow(row.key, { key: row.key, kind: "existing", itemId: item.id, previous: row.fields, suggestedSubstituteId: row.fields.suggestedSubstituteId })
+                }
               />
+              {itemsOnly ? null : <SuggestionNote itemId={row.fields.suggestedSubstituteId} items={items} />}
             </>
           )}
         </fieldset>
@@ -538,10 +587,10 @@ function LookFields({
       {shotUrl ? (
         <div className="crop-pick">
           <div className="look-photo">
-            <CroppedImage src={shotUrl} crop={crop} fit="cover" alt="切り抜き後" />
+            <CoverImage src={shotUrl} crop={crop} alt="切り抜き後" />
           </div>
           <div>
-            <p className="lead">一覧に出す範囲。インスタのボタンや黒帯を除く。1 枚に複数のコーデがあれば、登録案ごとに範囲を分ける。</p>
+            <p className="lead">一覧に出す範囲。範囲の全体が表紙に出るので、頭から靴まで入れる。インスタのボタンや黒帯を除く。1 枚に複数のコーデがあれば、登録案ごとに範囲を分ける。</p>
             <button type="button" className="link" onClick={onEditCrop} disabled={sending}>
               切り抜きを直す
             </button>
@@ -573,6 +622,13 @@ function LookFields({
       </label>
     </>
   );
+}
+
+// AI の代用の候補の知らせ。使うかは登録案の画面で選ぶ
+function SuggestionNote({ itemId, items }: { itemId: string | null; items: ItemsById }) {
+  if (!itemId) return null;
+  const item = items.get(itemId);
+  return <p className="field-note">代用の候補：{item ? itemPlain(item) : "見つからないアイテム"}（使うかは登録の前に選ぶ）</p>;
 }
 
 // 登録済みのアイテムを指す行

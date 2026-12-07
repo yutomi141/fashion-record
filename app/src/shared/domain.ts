@@ -74,8 +74,11 @@ export type NewItemInput = {
   // 商品画像の取り込み（AI のツール）で保存した画像のキー（items/<uuid>）。確定のときにアイテムの画像になる
   imageKey?: string | null;
 };
+// AI が付ける代用の候補（手持ちのアイテムの ID）。お手本を持っていないときに、手持ちで合わせる候補。
+// 使うかは確定の前に本人が選ぶ（コーデの登録案だけが持つ）
+export type SubstituteSuggestion = { suggestedSubstituteId?: string | null };
 // 登録案の中のアイテム。登録済みのアイテムを指すか、新しいアイテムの内容を持つ
-export type DraftItem = { existingItemId: string } | NewItemInput;
+export type DraftItem = ({ existingItemId: string } | NewItemInput) & SubstituteSuggestion;
 
 // 登録案の種類
 // - look: コーデ 1 件と、その構成アイテム（種類を持たない保存済みの登録案も、これとして扱う）
@@ -108,9 +111,11 @@ export type DraftPayload = LookDraftPayload | ItemsDraftPayload;
 
 export const isItemsDraft = (payload: DraftPayload): payload is ItemsDraftPayload => payload.kind === "items";
 
-// 登録案の確定の要求。owned は、アイテムだけの登録案のアイテムごとの所有（並びは登録案の items と同じ）。
-// 省くと、すべて「気になる」。コーデの登録案では使わない
-export type ConfirmDraftInput = { owned?: boolean[] };
+// 登録案の確定の要求。並びはどちらも登録案の items と同じ。
+// - owned: アイテムごとの所有（コーデもアイテムだけも）。省くと、すべて「気になる」。登録済みのアイテムは所有にはするが、false でも所有を外さない
+// - substitutes: コーデの登録案で、本人が使うと決めた代用（使わない枠は null）。省くと、AI の代用の候補をすべて使う。
+//   確定のときに、代用が手持ちのままで、お手本を所有していない枠にだけ付ける
+export type ConfirmDraftInput = { owned?: boolean[]; substitutes?: (string | null)[] };
 // 登録案の確定の結果。
 // - look: 作成した（2 回目以降は、前に作成した）コーデ
 // - items: created は新しく作成したアイテムの数、reused は登録済みと同じ商品のため既存のものを使った数。
@@ -161,7 +166,9 @@ export type LookSummary = {
 
 // anyOwned は「手持ちのどれか」の印（特定の代用のアイテムを決めずに、手持ちのどれかで合わせる）。
 // 立っているときは substitute は null。代用か「手持ちのどれか」のどちらかがあれば、枠は揃っている
-export type Slot = { id: string; position: number; item: Item; substitute: Item | null; anyOwned: boolean };
+// suggestion は AI の代用の候補（無ければ null）。使うかは本人が決める
+export type SubstituteSuggestionView = { item: Item; note: string | null; suggestedAt: string };
+export type Slot = { id: string; position: number; item: Item; substitute: Item | null; anyOwned: boolean; suggestion: SubstituteSuggestionView | null };
 
 // 着た写真。wornOn は YYYY-MM-DD
 export type WornPhoto = { id: string; imageUrl: string; wornOn: string | null; createdAt: string };

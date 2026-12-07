@@ -1,4 +1,5 @@
 import type { Category, ImageSource, Item, ItemDetail, ItemSummary, OwnershipFilter, SourcePost, WearStats } from "../../shared/domain";
+import type { MatchTarget } from "../../shared/itemMatch";
 import { ITEM_SELECT, ITEM_WEAR_STATS, type ItemRow, LookQueries, likePattern, toItem } from "./lookQueries";
 
 export type ItemSearch = {
@@ -78,6 +79,14 @@ export class ItemQueries {
         imageSource: row.image_source,
       })),
     };
+  }
+
+  // 同じ・似たアイテムの照合に使う、すべてのアイテムの種類・ブランド・名前・色（1 回の問い合わせ）。古い順
+  async matchTargets(): Promise<MatchTarget[]> {
+    const { results } = await this.db
+      .prepare("SELECT id, category, brand, name, color FROM items ORDER BY created_at, id")
+      .all<MatchTarget>();
+    return results;
   }
 
   async find(id: string): Promise<Item | null> {

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Item, LookSummary, PieceItem } from "../../shared/domain";
-import { CroppedImage } from "./CroppedImage";
+import { CoverImage, CroppedImage } from "./CroppedImage";
 import { Flatlay } from "./Flatlay";
 
 // 所有／気になるが切り替わったときの、ばねの動きの長さ（styles.css の .status.flip と合わせる）
@@ -19,12 +19,12 @@ export function Meter({ total, filled }: { total: number; filled: number }) {
   );
 }
 
-// コーデの表紙（4:5）。写真があれば切り抜き範囲を当てて出し、無ければ服を並べた絵にする
+// コーデの表紙（4:5）。写真があれば切り抜き範囲の全体を出し（余りはぼかした同じ写真）、無ければ服を並べた絵にする
 export function LookCover({ look, children }: { look: Pick<LookSummary, "imageUrl" | "title" | "crop" | "pieces">; children?: ReactNode }) {
   return (
     <div className="look-photo">
       {look.imageUrl ? (
-        <CroppedImage src={look.imageUrl} crop={look.crop} fit="cover" alt={look.title} />
+        <CoverImage src={look.imageUrl} crop={look.crop} alt={look.title} />
       ) : (
         <Flatlay pieces={look.pieces} title={look.title} />
       )}
