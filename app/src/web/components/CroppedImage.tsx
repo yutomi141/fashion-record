@@ -68,10 +68,15 @@ export function CroppedImage({
   if (size === "error") return <div className={`${classes} no-image`}>画像を読み込めない</div>;
   if (size === null) return <div className={classes} role="img" aria-label={alt} />;
 
-  const viewBox = [crop.x * size.width, crop.y * size.height, crop.w * size.width, crop.h * size.height].join(" ");
+  const area = { x: crop.x * size.width, y: crop.y * size.height, width: crop.w * size.width, height: crop.h * size.height };
+  const viewBox = [area.x, area.y, area.width, area.height].join(" ");
+  // SVG は viewBox の外も描くので、収める（contain）と余白に範囲の外が見えてしまう。
+  // 内側の svg を範囲と同じ大きさに置き、そこで切る（入れ子の svg は自分の枠の外を描かない）
   return (
     <svg className={classes} viewBox={viewBox} preserveAspectRatio={fit === "cover" ? "xMidYMid slice" : "xMidYMid meet"} role="img" aria-label={alt}>
-      <image href={src} width={size.width} height={size.height} />
+      <svg x={area.x} y={area.y} width={area.width} height={area.height} viewBox={viewBox} overflow="hidden">
+        <image href={src} width={size.width} height={size.height} />
+      </svg>
     </svg>
   );
 }
