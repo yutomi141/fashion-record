@@ -1,4 +1,4 @@
-import type { DraftPayload, InboxEntry, LookDetail, LooksResponse, Season } from "../../shared/domain";
+import type { ApiKeySummary, ConnectionsResponse, DraftPayload, InboxEntry, LookDetail, LooksResponse, Season } from "../../shared/domain";
 
 const FALLBACK_ERROR = "通信に失敗した。電波の状態を確かめて、もう一度試す";
 
@@ -44,4 +44,8 @@ export const api = {
   createDraft: (inboxId: string, payload: DraftPayload) =>
     request<{ id: string }>(`/api/inbox/${encodeURIComponent(inboxId)}/drafts`, sendJson("POST", payload)),
   confirmDraft: (draftId: string) => request<{ lookId: string }>(`/api/drafts/${encodeURIComponent(draftId)}/confirm`, sendJson("POST")),
+  connections: () => request<ConnectionsResponse>("/api/connections"),
+  createKey: (name: string) => request<ApiKeySummary & { key: string }>("/api/keys", sendJson("POST", { name })),
+  revokeKey: (id: string) => request<{ ok: true }>(`/api/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  revokeGrant: (id: string) => request<{ ok: true }>(`/api/grants/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

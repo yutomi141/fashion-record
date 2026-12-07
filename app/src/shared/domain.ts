@@ -129,4 +129,8 @@ export type InboxEntry = {
 export type LooksResponse = { looks: LookSummary[]; counts: Record<Season, number> };
 export type ApiError = { error: string };
 
+export type ApiKeySummary = { id: string; name: string; createdAt: string; revokedAt: string | null };
+export type GrantSummary = { id: string; name: string; redirectUri: string | null; createdAt: string };
+export type ConnectionsResponse = { mcpUrl: string; keys: ApiKeySummary[]; grants: GrantSummary[] };
+
 export const imageUrl = (key: string | null): string | null => (key ? `/img/${key}` : null);

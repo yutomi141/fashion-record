@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-// 画面の切り替えは、アドレスの # 以降で行う（#/、#/look/<id>、#/inbox）
-export type Route = { page: "home" } | { page: "look"; id: string } | { page: "inbox" };
+// 画面の切り替えは、アドレスの # 以降で行う（#/、#/look/<id>、#/inbox、#/settings）
+export type Route = { page: "home" } | { page: "look"; id: string } | { page: "inbox" } | { page: "settings" };
 
 function parseHash(hash: string): Route {
   const [, page, arg] = hash.replace(/^#/, "").split("/");
   if (page === "look" && arg) return { page: "look", id: decodeURIComponent(arg) };
   if (page === "inbox") return { page: "inbox" };
+  if (page === "settings") return { page: "settings" };
   return { page: "home" };
 }
 

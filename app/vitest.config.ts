@@ -9,7 +9,8 @@ export default defineConfig(async () => {
     plugins: [
       cloudflareTest({
         wrangler: { configPath: "./wrangler.jsonc" },
-        miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+        // AUTH_MODE=dev は、アドレスが localhost のテストでだけ本人確認を省く
+        miniflare: { bindings: { TEST_MIGRATIONS: migrations, AUTH_MODE: "dev" } },
       }),
     ],
     test: { include: ["test/**/*.test.ts"], setupFiles: ["./test/setup.ts"] },

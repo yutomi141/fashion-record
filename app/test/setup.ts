@@ -7,7 +7,9 @@ const TABLES = ["worn_photos", "slots", "look_seasons", "looks", "drafts", "inbo
 // 各テストファイルの前に、テーブル定義をローカルの D1 に適用する
 await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
 
-// テストどうしでデータが混ざらないよう、毎回すべての行を消す
+// テストどうしでデータが混ざらないよう、毎回すべての行と、OAuth の保存内容を消す
 beforeEach(async () => {
   await env.DB.batch(TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+  const { keys } = await env.OAUTH_KV.list();
+  await Promise.all(keys.map((key) => env.OAUTH_KV.delete(key.name)));
 });
