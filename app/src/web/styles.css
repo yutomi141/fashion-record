@@ -1,4 +1,16 @@
 /*
+  Tailwind はガラスの部品のためだけに入れる。初期化（preflight）は入れず、テーマとユーティリティだけを読む。
+  レイヤーの順: reset（下の要素への初期化）→ theme → utilities。レイヤーの外の規則（この下のクラス）がいちばん強い
+*/
+@layer reset, theme, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+/* クラスを探すのは画面のコード（src/web）だけ */
+@source "./";
+/* 部品の dark: は、どこにも付けない .dark のクラスのときだけ効かせる（端末のダークモードに従わせない） */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
   地の色: #ffffff（本人の指定「暗い画面が嫌」。中立の既定の白）
   主役の色: #27457a（デニムのインディゴ）。所有の印と主ボタンにだけ使う
   面と線の灰は主役と同じ色相（約255°）に寄せている
@@ -21,8 +33,21 @@
   --pad: 18px;
   --nav-h: 58px;
   --photo-radius: 4px;
+  /* 暗い画面は作らない。端末がダークモードでも明るい見た目のまま */
+  color-scheme: light;
 }
-* { box-sizing: border-box; margin: 0; padding: 0; }
+/*
+  要素への初期化（* や button など）は reset のレイヤーに入れ、Tailwind のユーティリティより弱くする。
+  レイヤーの外に置くと、ガラスの部品の中の要素（p-1・bg-… などのクラス）を上書きして崩すため
+*/
+@layer reset {
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  button, input, select { font: inherit; color: inherit; }
+  button { background: none; border: 0; cursor: pointer; }
+  a { color: inherit; text-decoration: none; }
+  img { display: block; max-width: 100%; }
+  :focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+}
 html { background: var(--ground); -webkit-text-size-adjust: 100%; }
 body {
   font-family: var(--font);
@@ -34,11 +59,6 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
-button, input, select { font: inherit; color: inherit; }
-button { background: none; border: 0; cursor: pointer; }
-a { color: inherit; text-decoration: none; }
-img { display: block; max-width: 100%; }
-:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
 #root { max-width: 430px; min-height: 100dvh; margin: 0 auto; overflow-x: clip; }
 .page { padding: calc(env(safe-area-inset-top) + 22px) var(--pad) 0; }
 main { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px); }

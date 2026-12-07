@@ -13,5 +13,8 @@
     "composite": true,
     "emitDeclarationOnly": false
   },
-  "include": ["src/web", "src/shared"]
+  "include": ["src/web", "src/shared"],
+  // 写したガラスの部品のうち、使っていないダイアログは composite の宣言の検査（TS4078）に掛かるため外す。
+  // 部品のファイルは配布元のまま変えない決まりのため、検査の対象の側で分ける
+  "exclude": ["src/web/components/liquid-glass/glass-dialog.tsx"]
 }
