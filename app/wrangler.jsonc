@@ -1,8 +1,13 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // 個人アカウントの account_id は、接続の検証（実装手順の第2段）で本人の確認後に追加する。
-  // それまでは Cloudflare に接続するコマンド（deploy、--remote など）を実行しない。
+  // デプロイ先のアカウントの ID。別のアカウントへデプロイされないよう、ここで固定する。
+  // デプロイのときは、リポジトリの外に置いた API トークンを環境変数で読み込む（docs/実装手順.md）
+  "account_id": "c47c4fcefeef6b2949ac458e17d3bb12",
   "name": "fukulog",
+  // 公開するアドレスは https://fukulog.fukulab.workers.dev の 1 つだけにする。
+  // 版ごとの確認用アドレスは、Cloudflare Access の対象から外れるので作らない
+  "workers_dev": true,
+  "preview_urls": false,
   "main": "src/server/index.ts",
   "compatibility_date": "2026-12-01",
   "send_metrics": false,
@@ -15,12 +20,11 @@
     {
       "binding": "DB",
       "database_name": "fukulog",
-      // ローカルの再現用の仮の ID。本物の ID は第2段で作成したものに置き換える
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "5cd0468b-6611-4805-965c-7841e5a6912d",
       "migrations_dir": "migrations"
     }
   ],
   "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "fukulog-images" }],
   // OAuth の登録済みクライアント・認可・トークンの保存先（値はハッシュか暗号化で保存される）
-  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }]
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "440b8cfe889e42c6b620e70158d6f88a" }]
 }
