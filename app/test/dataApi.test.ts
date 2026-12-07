@@ -1,0 +1,437 @@
+import { SELF, env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import {
+  type DeleteItemResponse,
+  type ItemDetail,
+  type ItemInput,
+  type ItemsResponse,
+  LIMITS,
+  type LookDetail,
+  type LooksResponse,
+  type OwnedResponse,
+} from "../src/shared/domain";
+
+const BASE = "http://localhost";
+
+const json = (method: string, path: string, body?: unknown) =>
+  SELF.fetch(`${BASE}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+const getJson = async <T>(path: string): Promise<T> => (await (await json("GET", path)).json()) as T;
+const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
+const count = async (table: string) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? -1;
+
+async function createItem(over: Partial<ItemInput> = {}): Promise<string> {
+  const res = await json("POST", "/api/items", { category: "tops", name: "ニット", ...over });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+async function createLook(itemIds: string[], over: Record<string, unknown> = {}): Promise<string> {
+  const res = await json("POST", "/api/looks", { title: "コーデ", seasons: ["winter"], itemIds, ...over });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+const look = (id: string) => getJson<LookDetail>(`/api/looks/${id}`);
+const slotOf = async (lookId: string, itemId: string) => {
+  const slot = (await look(lookId)).slots.find((s) => s.item.id === itemId);
+  if (!slot) throw new Error("枠が見つからない");
+  return slot;
+};
+const setOwned = (itemId: string, owned: boolean) => json("PUT", `/api/items/${itemId}/owned`, { owned });
+const assign = (slotId: string, itemId: string) => json("PUT", `/api/slots/${slotId}/substitute`, { itemId });
+
+describe("コーデの API", () => {
+  it("自分で組んだコーデを作成でき、詳細に出どころ・写真の無いコーデとして出る", async () => {
+    const knit = await createItem({ name: "ニット" });
+    const pants = await createItem({ category: "pants", name: "デニム" });
+    const id = await createLook([pants, knit], { title: "自分で組む", seasons: ["winter", "autumn"] });
+    const detail = await look(id);
+    expect(detail).toMatchObject({ title: "自分で組む", seasons: ["autumn", "winter"], sourceAccount: null, sourceUrl: null, imageUrl: null, total: 2, filled: 0 });
+    expect(detail.slots.map((s) => [s.position, s.item.id, s.substitute])).toEqual([[0, pants, null], [1, knit, null]]);
+  });
+
+  it("作成の不正な入力を、理由つきで拒否する", async () => {
+    const knit = await createItem();
+    const cases: [Record<string, unknown>, string][] = [
+      [{ title: " " }, "名前を入れる"],
+      [{ seasons: [] }, "季節を 1 つ以上選ぶ"],
+      [{ itemIds: [] }, "アイテムを 1 つ以上入れる"],
+      [{ itemIds: [knit, knit] }, "同じアイテムを 1 つのコーデに 2 回入れられない"],
+      [{ itemIds: ["no-such-item"] }, "見つからないものがある"],
+      [{ title: "あ".repeat(LIMITS.title + 1) }, `${LIMITS.title} 文字まで`],
+      [{ itemIds: Array.from({ length: LIMITS.itemsPerLook + 1 }, (_, i) => `id-${i}`) }, `${LIMITS.itemsPerLook} 点まで`],
+    ];
+    for (const [over, message] of cases) {
+      const res = await json("POST", "/api/looks", { title: "コーデ", seasons: ["winter"], itemIds: [knit], ...over });
+      expect(res.status, JSON.stringify(over)).toBe(400);
+      expect(await errorOf(res)).toContain(message);
+    }
+    expect(await count("looks")).toBe(0);
+    expect(await count("slots")).toBe(0);
+  });
+
+  it("一覧を揃い具合で絞り込める。季節ごとの件数は絞り込みに関係なく全件で数える", async () => {
+    const owned = await createItem({ name: "所有のニット", owned: true });
+    const wantA = await createItem({ category: "pants", name: "気になるパンツ" });
+    const wantB = await createItem({ category: "shoes", name: "気になる靴" });
+    const complete = await createLook([owned], { title: "揃った" });
+    const oneLeft = await createLook([owned, wantA], { title: "あと1点" });
+    const twoLeft = await createLook([wantA, wantB], { title: "あと2点", seasons: ["summer"] });
+
+    const titles = async (query: string) => (await getJson<LooksResponse>(`/api/looks${query}`)).looks.map((l) => l.id).sort();
+    expect(await titles("")).toEqual([complete, oneLeft, twoLeft].sort());
+    expect(await titles("?filter=all")).toEqual([complete, oneLeft, twoLeft].sort());
+    expect(await titles("?filter=complete")).toEqual([complete]);
+    expect(await titles("?filter=oneLeft")).toEqual([oneLeft]);
+    expect(await titles("?season=winter&filter=oneLeft")).toEqual([oneLeft]);
+    expect(await titles("?season=summer&filter=complete")).toEqual([]);
+
+    const filtered = await getJson<LooksResponse>("/api/looks?season=winter&filter=complete");
+    expect(filtered.counts).toEqual({ spring: 0, summer: 1, autumn: 0, winter: 2 });
+    expect((await json("GET", "/api/looks?filter=half")).status).toBe(400);
+  });
+
+  it("更新で名前・季節・出どころ・枠の並びを置き換え、残る枠の代用は保つ", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const pants = await createItem({ category: "pants", name: "デニム" });
+    const shoes = await createItem({ category: "shoes", name: "靴" });
+    const id = await createLook([modelTop, pants]);
+    const topSlot = await slotOf(id, modelTop);
+    expect((await assign(topSlot.id, myTop)).status).toBe(200);
+
+    const res = await json("PUT", `/api/looks/${id}`, {
+      title: "直した名前",
+      seasons: ["spring"],
+      sourceAccount: "someone",
+      sourceUrl: "https://www.instagram.com/p/xxx/",
+      itemIds: [shoes, modelTop],
+    });
+    expect(res.status).toBe(200);
+    const detail = await look(id);
+    expect(detail).toMatchObject({ title: "直した名前", seasons: ["spring"], sourceAccount: "someone", sourceUrl: "https://www.instagram.com/p/xxx/" });
+    expect(detail.slots.map((s) => [s.position, s.item.id])).toEqual([[0, shoes], [1, modelTop]]);
+    // 残った枠は同じ枠のまま、代用を保つ
+    expect(detail.slots[1]).toMatchObject({ id: topSlot.id, substitute: { id: myTop } });
+    expect(detail).toMatchObject({ total: 2, filled: 1 });
+    // 外したアイテムは消さない
+    expect((await json("GET", `/api/items/${pants}`)).status).toBe(200);
+    expect(await count("slots")).toBe(2);
+  });
+
+  it("更新でも同じアイテムの重複・不正な URL・存在しないコーデを拒否する", async () => {
+    const knit = await createItem();
+    const id = await createLook([knit]);
+    const body = { title: "コーデ", seasons: ["winter"], itemIds: [knit] };
+    const dup = await json("PUT", `/api/looks/${id}`, { ...body, itemIds: [knit, knit] });
+    expect(dup.status).toBe(400);
+    expect(await errorOf(dup)).toContain("同じアイテムを 1 つのコーデに 2 回入れられない");
+    const badUrl = await json("PUT", `/api/looks/${id}`, { ...body, sourceUrl: "javascript:alert(1)" });
+    expect(badUrl.status).toBe(400);
+    expect(await errorOf(badUrl)).toContain("http:// か https://");
+    expect((await json("PUT", "/api/looks/no-such", body)).status).toBe(404);
+    expect((await look(id)).slots).toHaveLength(1);
+  });
+
+  it("削除すると枠と季節も消え、アイテムは残る", async () => {
+    const knit = await createItem();
+    const id = await createLook([knit], { seasons: ["spring", "winter"] });
+    expect((await json("DELETE", `/api/looks/${id}`)).status).toBe(200);
+    expect((await json("GET", `/api/looks/${id}`)).status).toBe(404);
+    expect(await count("looks")).toBe(0);
+    expect(await count("slots")).toBe(0);
+    expect(await count("look_seasons")).toBe(0);
+    expect(await count("items")).toBe(1);
+    expect((await json("DELETE", `/api/looks/${id}`)).status).toBe(404);
+  });
+});
+
+describe("アイテムの API", () => {
+  it("作成・詳細・更新ができる", async () => {
+    const id = await createItem({
+      category: "acc",
+      subcategory: "ネックレス",
+      brand: "SERACE",
+      name: "チェーンネックレス",
+      color: "シルバー",
+      size: "",
+      price: 3850,
+      productUrl: "https://example.com/item",
+    });
+    const created = await getJson<ItemDetail>(`/api/items/${id}`);
+    expect(created).toMatchObject({
+      category: "acc", subcategory: "ネックレス", brand: "SERACE", name: "チェーンネックレス", color: "シルバー",
+      size: null, price: 3850, productUrl: "https://example.com/item", owned: false, imageUrl: null, looks: [],
+    });
+    const res = await json("PUT", `/api/items/${id}`, { category: "acc", name: "直した名前", price: 0, productUrl: "" });
+    expect(res.status).toBe(200);
+    expect(await getJson<ItemDetail>(`/api/items/${id}`)).toMatchObject({ name: "直した名前", price: 0, productUrl: null, brand: null, owned: false });
+    expect((await json("PUT", "/api/items/no-such", { category: "acc", name: "x" })).status).toBe(404);
+    expect((await json("GET", "/api/items/no-such")).status).toBe(404);
+  });
+
+  it("不正な入力を、日本語の理由つきで拒否する", async () => {
+    const cases: [Record<string, unknown>, string][] = [
+      [{ name: "" }, "アイテムの名前を入れる"],
+      [{ name: undefined }, "アイテムの名前を入れる"],
+      [{ price: -1 }, "価格は 0 以上の整数で入れる"],
+      [{ price: 1.5 }, "価格は 0 以上の整数で入れる"],
+      [{ price: "100" }, "価格は 0 以上の整数で入れる"],
+      [{ category: "hat" }, "種類は 7 つの中から選ぶ"],
+      [{ productUrl: "javascript:alert(1)" }, "http:// か https://"],
+      [{ productUrl: "ftp://example.com" }, "http:// か https://"],
+      [{ name: "あ".repeat(LIMITS.name + 1) }, `${LIMITS.name} 文字まで`],
+      [{ price: LIMITS.price + 1 }, `${LIMITS.price} 円まで`],
+      [{ owned: "yes" }, "true か false"],
+    ];
+    for (const [over, message] of cases) {
+      const res = await json("POST", "/api/items", { category: "tops", name: "ニット", ...over });
+      expect(res.status, JSON.stringify(over)).toBe(400);
+      expect(await errorOf(res)).toContain(message);
+    }
+    expect(await count("items")).toBe(0);
+    const id = await createItem();
+    expect((await json("PUT", `/api/items/${id}`, { category: "tops", name: "ニット", price: -5 })).status).toBe(400);
+    expect((await json("PUT", `/api/items/${id}/owned`, { owned: 1 })).status).toBe(400);
+  });
+
+  it("一覧を種類・所有で絞り込め、使っているコーデの件数（お手本と代用、同じコーデは 1 回）が付く", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const pants = await createItem({ category: "pants", name: "デニム" });
+    const unused = await createItem({ category: "pants", name: "使っていないパンツ", owned: true });
+    // コーデ A: 手持ちのニットを代用に使う
+    const lookA = await createLook([modelTop, pants]);
+    await assign((await slotOf(lookA, modelTop)).id, myTop);
+    await createLook([modelTop]);
+    // コーデ C: 手持ちのニットをお手本としても代用としても使う（同じコーデは 1 回と数える）
+    const lookC = await createLook([myTop, modelTop]);
+    expect((await assign((await slotOf(lookC, modelTop)).id, myTop)).status).toBe(200);
+
+    const all = await getJson<ItemsResponse>("/api/items");
+    const countOf = (id: string) => all.items.find((i) => i.id === id)?.lookCount;
+    expect(all.items).toHaveLength(4);
+    expect(countOf(modelTop)).toBe(3);
+    expect(countOf(myTop)).toBe(2);
+    expect(countOf(pants)).toBe(1);
+    expect(countOf(unused)).toBe(0);
+
+    const ids = async (query: string) => (await getJson<ItemsResponse>(`/api/items${query}`)).items.map((i) => i.id).sort();
+    expect(await ids("?category=pants")).toEqual([pants, unused].sort());
+    expect(await ids("?ownership=owned")).toEqual([myTop, unused].sort());
+    expect(await ids("?ownership=wanted")).toEqual([modelTop, pants].sort());
+    expect(await ids("?category=pants&ownership=owned")).toEqual([unused]);
+    expect((await json("GET", "/api/items?category=hat")).status).toBe(400);
+    expect((await json("GET", "/api/items?ownership=maybe")).status).toBe(400);
+  });
+
+  it("詳細に、そのアイテムをお手本か代用として使っているコーデの一覧が付く", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const lookA = await createLook([modelTop], { title: "A" });
+    const lookB = await createLook([modelTop], { title: "B" });
+    await createLook([await createItem({ category: "pants", name: "関係ないパンツ" })], { title: "C" });
+    await assign((await slotOf(lookB, modelTop)).id, myTop);
+
+    const model = await getJson<ItemDetail>(`/api/items/${modelTop}`);
+    expect(model.looks.map((l) => l.id).sort()).toEqual([lookA, lookB].sort());
+    expect(model).toMatchObject({ modelSlotCount: 2, substituteSlotCount: 0 });
+    const mine = await getJson<ItemDetail>(`/api/items/${myTop}`);
+    expect(mine.looks.map((l) => l.id)).toEqual([lookB]);
+    expect(mine.looks[0]).toMatchObject({ title: "B", total: 1, filled: 1 });
+    expect(mine).toMatchObject({ modelSlotCount: 0, substituteSlotCount: 1 });
+  });
+});
+
+describe("代用と所有の規則（要件定義書 4.2・4.3）", () => {
+  it("代用に選べるのは、所有している・お手本と同じ種類の・お手本そのものではないアイテムだけ", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const wantedTop = await createItem({ name: "気になるニット" });
+    const ownedPants = await createItem({ category: "pants", name: "手持ちのパンツ", owned: true });
+    const lookId = await createLook([modelTop]);
+    const slot = await slotOf(lookId, modelTop);
+
+    const self = await assign(slot.id, modelTop);
+    expect(self.status).toBe(400);
+    expect(await errorOf(self)).toBe("お手本のアイテムそのものは代用にできない");
+    const notOwned = await assign(slot.id, wantedTop);
+    expect(notOwned.status).toBe(409);
+    expect(await errorOf(notOwned)).toBe("代用にできるのは所有しているアイテムだけ");
+    const otherCategory = await assign(slot.id, ownedPants);
+    expect(otherCategory.status).toBe(409);
+    expect(await errorOf(otherCategory)).toBe("代用にできるのは、お手本と同じ種類のアイテムだけ");
+    expect((await assign("no-such-slot", ownedPants)).status).toBe(404);
+    expect((await assign(slot.id, "no-such-item")).status).toBe(404);
+    expect((await json("PUT", `/api/slots/${slot.id}/substitute`, {})).status).toBe(400);
+    expect((await slotOf(lookId, modelTop)).substitute).toBeNull();
+  });
+
+  it("お手本を所有している枠には代用を割り当てられない", async () => {
+    const modelTop = await createItem({ name: "所有しているお手本", owned: true });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const lookId = await createLook([modelTop]);
+    const res = await assign((await slotOf(lookId, modelTop)).id, myTop);
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toBe("お手本のアイテムを所有している枠には代用を割り当てられない");
+  });
+
+  it("代用を割り当てると揃った数に入り、解除すると外れる", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const pants = await createItem({ category: "pants", name: "デニム" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const lookId = await createLook([modelTop, pants]);
+    const slot = await slotOf(lookId, modelTop);
+    expect(await look(lookId)).toMatchObject({ total: 2, filled: 0 });
+
+    expect((await assign(slot.id, myTop)).status).toBe(200);
+    const after = await look(lookId);
+    expect(after).toMatchObject({ total: 2, filled: 1 });
+    // お手本の商品情報は残る
+    expect(after.slots[0]).toMatchObject({ item: { id: modelTop, name: "お手本のニット" }, substitute: { id: myTop } });
+    expect((await getJson<LooksResponse>("/api/looks?filter=oneLeft")).looks.map((l) => l.id)).toEqual([lookId]);
+
+    expect((await json("DELETE", `/api/slots/${slot.id}/substitute`)).status).toBe(200);
+    expect(await look(lookId)).toMatchObject({ filled: 0 });
+    expect((await json("DELETE", "/api/slots/no-such/substitute")).status).toBe(404);
+  });
+
+  it("お手本のアイテムを所有にすると、そのアイテムをお手本にしているすべての枠の代用を解除する", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const lookA = await createLook([modelTop]);
+    const lookB = await createLook([modelTop]);
+    await assign((await slotOf(lookA, modelTop)).id, myTop);
+    await assign((await slotOf(lookB, modelTop)).id, myTop);
+
+    const res = await setOwned(modelTop, true);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as OwnedResponse;
+    expect(body).toMatchObject({ item: { id: modelTop, owned: true }, clearedSubstitutes: 2 });
+    for (const id of [lookA, lookB]) {
+      const detail = await look(id);
+      expect(detail.slots[0]?.substitute).toBeNull();
+      expect(detail).toMatchObject({ total: 1, filled: 1 });
+    }
+  });
+
+  it("アイテムの所有を外すと、そのアイテムを代用にしているすべての枠の代用を解除する", async () => {
+    const modelA = await createItem({ name: "お手本 A" });
+    const modelB = await createItem({ name: "お手本 B" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const lookA = await createLook([modelA]);
+    const lookB = await createLook([modelB]);
+    await assign((await slotOf(lookA, modelA)).id, myTop);
+    await assign((await slotOf(lookB, modelB)).id, myTop);
+
+    const res = await setOwned(myTop, false);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as OwnedResponse).clearedSubstitutes).toBe(2);
+    expect((await look(lookA)).slots[0]?.substitute).toBeNull();
+    expect((await look(lookB)).slots[0]?.substitute).toBeNull();
+    expect(await look(lookA)).toMatchObject({ filled: 0 });
+    expect((await setOwned("no-such", true)).status).toBe(404);
+  });
+
+  it("所有はアイテムの属性で、切り替えると同じアイテムを使う別のコーデの揃った数にも反映される", async () => {
+    const shared = await createItem({ name: "共有のニット" });
+    const pants = await createItem({ category: "pants", name: "デニム" });
+    const lookA = await createLook([shared, pants]);
+    const lookB = await createLook([shared]);
+    expect((await setOwned(shared, true)).status).toBe(200);
+    expect(await look(lookA)).toMatchObject({ total: 2, filled: 1 });
+    expect(await look(lookB)).toMatchObject({ total: 1, filled: 1 });
+    expect((await look(lookA)).slots[0]?.item.owned).toBe(true);
+    expect((await setOwned(shared, false)).status).toBe(200);
+    expect(await look(lookB)).toMatchObject({ filled: 0 });
+  });
+
+  it("お手本として使われているアイテムは削除できない", async () => {
+    const modelTop = await createItem();
+    await createLook([modelTop]);
+    const res = await json("DELETE", `/api/items/${modelTop}`);
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toContain("お手本として使われているアイテムは削除できない");
+    expect(await count("items")).toBe(1);
+  });
+
+  it("代用としてだけ使われているアイテムは、代用を解除して削除する", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const lookId = await createLook([modelTop]);
+    await assign((await slotOf(lookId, modelTop)).id, myTop);
+
+    const res = await json("DELETE", `/api/items/${myTop}`);
+    expect(res.status).toBe(200);
+    expect((await res.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 1 });
+    expect((await json("GET", `/api/items/${myTop}`)).status).toBe(404);
+    expect((await look(lookId)).slots[0]?.substitute).toBeNull();
+  });
+
+  it("どのコーデにも使われていないアイテムは削除できる", async () => {
+    const id = await createItem();
+    const res = await json("DELETE", `/api/items/${id}`);
+    expect(res.status).toBe(200);
+    expect((await res.json()) as DeleteItemResponse).toEqual({ ok: true, clearedSubstitutes: 0 });
+    expect(await count("items")).toBe(0);
+    expect((await json("DELETE", `/api/items/${id}`)).status).toBe(404);
+  });
+
+  it("種類を変えたアイテムは、お手本・代用として入っている枠の代用を解除する", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const lookId = await createLook([modelTop]);
+    await assign((await slotOf(lookId, modelTop)).id, myTop);
+    // 種類が同じままの更新では、代用を保つ
+    await json("PUT", `/api/items/${myTop}`, { category: "tops", name: "名前だけ直す" });
+    expect((await look(lookId)).slots[0]?.substitute?.name).toBe("名前だけ直す");
+    await json("PUT", `/api/items/${myTop}`, { category: "outer", name: "実はアウター" });
+    expect((await look(lookId)).slots[0]?.substitute).toBeNull();
+  });
+});
+
+describe("代用の解除を伴う操作は、途中で失敗したら何も変えない", () => {
+  // 指定した表への書き込みを必ず失敗させるトリガーを置き、batch の途中で失敗させる
+  async function withFailingTrigger(sql: string, run: () => Promise<void>): Promise<void> {
+    await env.DB.prepare(sql).run();
+    try {
+      await run();
+    } finally {
+      await env.DB.prepare("DROP TRIGGER IF EXISTS fail_for_test").run();
+    }
+  }
+
+  it("所有の切り替えで代用の解除に失敗すると、所有も変わらない", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const lookId = await createLook([modelTop]);
+    await assign((await slotOf(lookId, modelTop)).id, myTop);
+
+    await withFailingTrigger(
+      "CREATE TRIGGER fail_for_test BEFORE UPDATE ON slots BEGIN SELECT RAISE(ABORT, 'テスト用の失敗'); END",
+      async () => {
+        expect((await setOwned(modelTop, true)).status).toBe(500);
+      },
+    );
+    const detail = await look(lookId);
+    expect(detail.slots[0]?.item.owned).toBe(false);
+    expect(detail.slots[0]?.substitute?.id).toBe(myTop);
+  });
+
+  it("削除に失敗すると、代用の解除も取り消される", async () => {
+    const modelTop = await createItem({ name: "お手本のニット" });
+    const myTop = await createItem({ name: "手持ちのニット", owned: true });
+    const lookId = await createLook([modelTop]);
+    await assign((await slotOf(lookId, modelTop)).id, myTop);
+
+    await withFailingTrigger(
+      "CREATE TRIGGER fail_for_test BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'テスト用の失敗'); END",
+      async () => {
+        expect((await json("DELETE", `/api/items/${myTop}`)).status).toBe(500);
+      },
+    );
+    expect((await look(lookId)).slots[0]?.substitute?.id).toBe(myTop);
+    expect(await count("items")).toBe(2);
+  });
+});

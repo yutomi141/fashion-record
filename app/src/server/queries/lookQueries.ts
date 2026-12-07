@@ -2,6 +2,7 @@ import {
   type Category,
   type Item,
   type LookDetail,
+  type LookFilter,
   type LookSummary,
   type Rect,
   SEASONS,
@@ -10,7 +11,7 @@ import {
   imageUrl,
 } from "../../shared/domain";
 
-type LookRow = {
+export type LookRow = {
   id: string;
   title: string;
   image_key: string | null;
@@ -44,14 +45,27 @@ export type ItemRow = {
 };
 
 // 揃った枠の数は「代用がある、またはお手本を所有している」枠を数える
+const TOTAL_EXPR = "COUNT(sl.id)";
+const FILLED_EXPR = "COALESCE(SUM(CASE WHEN sl.substitute_item_id IS NOT NULL OR i.owned = 1 THEN 1 ELSE 0 END), 0)";
+// 「あと1点」は、揃っていない枠がちょうどこの数のコーデ
+const ONE_LEFT = 1;
+
 const LOOK_SELECT = `
   SELECT l.id, l.title, l.image_key, l.crop_x, l.crop_y, l.crop_w, l.crop_h, l.source_account, l.source_url,
     (SELECT group_concat(s.season) FROM look_seasons s WHERE s.look_id = l.id) AS seasons,
-    COUNT(sl.id) AS total,
-    SUM(CASE WHEN sl.substitute_item_id IS NOT NULL OR i.owned = 1 THEN 1 ELSE 0 END) AS filled
+    ${TOTAL_EXPR} AS total,
+    ${FILLED_EXPR} AS filled
   FROM looks l
   LEFT JOIN slots sl ON sl.look_id = l.id
   LEFT JOIN items i ON i.id = sl.item_id`;
+
+// 揃い具合の絞り込み。枠が 0 件のコーデは「揃った」に入れない
+const PROGRESS_HAVING = `
+  HAVING ?2 = 'all'
+    OR (?2 = 'complete' AND ${TOTAL_EXPR} > 0 AND ${FILLED_EXPR} = ${TOTAL_EXPR})
+    OR (?2 = 'oneLeft' AND ${TOTAL_EXPR} - ${FILLED_EXPR} = ${ONE_LEFT})`;
+
+const LOOK_ORDER = "ORDER BY l.created_at DESC, l.id";
 
 const ITEM_COLUMNS = [
   "id", "category", "subcategory", "brand", "name", "color", "size", "price",
@@ -64,7 +78,7 @@ function toSeasons(csv: string | null): Season[] {
   return SEASONS.filter((s) => found.has(s));
 }
 
-function toSummary(row: LookRow): LookSummary {
+export function toSummary(row: LookRow): LookSummary {
   return {
     id: row.id,
     title: row.title,
@@ -75,6 +89,8 @@ function toSummary(row: LookRow): LookSummary {
     filled: row.filled ?? 0,
   };
 }
+
+export const ITEM_SELECT = `SELECT ${ITEM_COLUMNS.join(", ")} FROM items`;
 
 export function toItem(row: ItemRow): Item {
   const crop: Rect | null =
@@ -108,17 +124,30 @@ export class LookQueries {
   constructor(private readonly db: D1Database) {}
 
   // 一覧。コーデごとの枠やアイテムを 1 件ずつ問い合わせず、1 回の問い合わせで集計する
-  async list(season: Season | null): Promise<LookSummary[]> {
+  async list(season: Season | null, filter: LookFilter = "all"): Promise<LookSummary[]> {
     const { results } = await this.db
       .prepare(
         `${LOOK_SELECT}
          WHERE (?1 IS NULL OR EXISTS (SELECT 1 FROM look_seasons s WHERE s.look_id = l.id AND s.season = ?1))
          GROUP BY l.id
-         ORDER BY l.created_at DESC, l.id`,
+         ${PROGRESS_HAVING}
+         ${LOOK_ORDER}`,
       )
-      .bind(season)
+      .bind(season, filter)
       .all<LookRow>();
     return results.map(toSummary);
+  }
+
+  // あるアイテムをお手本か代用として使っているコーデの一覧を取る文。ほかの問い合わせと batch でまとめて流す
+  usingItemStatement(itemId: string): D1PreparedStatement {
+    return this.db
+      .prepare(
+        `${LOOK_SELECT}
+         WHERE l.id IN (SELECT look_id FROM slots WHERE item_id = ?1 OR substitute_item_id = ?1)
+         GROUP BY l.id
+         ${LOOK_ORDER}`,
+      )
+      .bind(itemId);
   }
 
   async seasonCounts(): Promise<Record<Season, number>> {

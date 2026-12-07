@@ -8,7 +8,8 @@
     "build": "tsc -b --force && vite build",
     "typecheck": "tsc -b --force",
     "test": "vitest run",
-    "db:migrate:local": "wrangler d1 migrations apply fukulog --local"
+    "db:migrate:local": "wrangler d1 migrations apply fukulog --local",
+    "db:seed:local": "node scripts/build-seed-sql.mjs .wrangler/tmp/seed.sql && wrangler d1 execute fukulog --local --file=.wrangler/tmp/seed.sql"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.4.0",

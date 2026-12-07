@@ -1,0 +1,45 @@
+import { Hono } from "hono";
+import { CATEGORIES, type DeleteItemResponse, type ItemsResponse, type OkResponse, OWNERSHIP_FILTERS } from "../../shared/domain";
+import { notFound } from "../errors";
+import { parseQuery, readJson } from "../http";
+import { ItemQueries } from "../queries/itemQueries";
+import { ItemService } from "../services/itemService";
+import { itemUpdateSchema, newItemInputSchema, ownedSchema, parseWith } from "../validation";
+
+// アイテムの API（/api/items）
+export const itemRoutes = new Hono<{ Bindings: Env }>();
+
+// 一覧。種類と所有で絞り込む。各アイテムに、使っているコーデの件数を付ける
+itemRoutes.get("/", async (c) => {
+  const category = parseQuery(c.req.query("category"), CATEGORIES, "種類の指定が正しくない");
+  const ownership = parseQuery(c.req.query("ownership"), OWNERSHIP_FILTERS, "所有の絞り込みの指定が正しくない") ?? "all";
+  const items = await new ItemQueries(c.env.DB).list(category, ownership);
+  return c.json({ items } satisfies ItemsResponse);
+});
+
+itemRoutes.get("/:id", async (c) => {
+  const item = await new ItemQueries(c.env.DB).detail(c.req.param("id"));
+  if (!item) throw notFound("アイテム");
+  return c.json(item);
+});
+
+itemRoutes.post("/", async (c) => {
+  const input = parseWith(newItemInputSchema, await readJson(c.req.raw));
+  return c.json(await new ItemService(c.env.DB).create(input), 201);
+});
+
+itemRoutes.put("/:id", async (c) => {
+  const input = parseWith(itemUpdateSchema, await readJson(c.req.raw));
+  await new ItemService(c.env.DB).update(c.req.param("id"), input);
+  return c.json({ ok: true } satisfies OkResponse);
+});
+
+itemRoutes.put("/:id/owned", async (c) => {
+  const { owned } = parseWith(ownedSchema, await readJson(c.req.raw));
+  return c.json(await new ItemService(c.env.DB).setOwned(c.req.param("id"), owned));
+});
+
+itemRoutes.delete("/:id", async (c) => {
+  const { clearedSubstitutes } = await new ItemService(c.env.DB).delete(c.req.param("id"));
+  return c.json({ ok: true, clearedSubstitutes } satisfies DeleteItemResponse);
+});

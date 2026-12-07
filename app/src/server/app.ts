@@ -1,9 +1,12 @@
 import { Hono } from "hono";
-import { type ConnectionsResponse, type LooksResponse, SEASONS, type Season } from "../shared/domain";
+import type { ConnectionsResponse } from "../shared/domain";
 import { OWNER_ID, ownerGuard } from "./access";
 import { AppError, notFound } from "./errors";
+import { readJson } from "./http";
 import { AUTHORIZE_PATH, MCP_PATH, authorizeRoutes, publicOrigin } from "./oauth";
-import { LookQueries } from "./queries/lookQueries";
+import { itemRoutes } from "./routes/items";
+import { lookRoutes } from "./routes/looks";
+import { slotRoutes } from "./routes/slots";
 import { ApiKeyService } from "./services/apiKeyService";
 import { ConfirmDraft } from "./services/confirmDraft";
 import { InboxService } from "./services/inboxService";
@@ -17,13 +20,6 @@ const app = new Hono<{ Bindings: Env }>();
 
 const inboxService = (env: Env) => new InboxService(env.DB, env.IMAGES);
 
-async function readJson(req: Request): Promise<unknown> {
-  try {
-    return await req.json();
-  } catch {
-    throw new AppError(400, "送られた内容を読み取れない");
-  }
-}
 function parseDraftPayload(body: unknown) {
   const parsed = draftPayloadSchema.safeParse(body);
   if (!parsed.success) throw new AppError(400, firstIssue(parsed.error));
@@ -101,20 +97,10 @@ app.post("/api/drafts/:id/confirm", async (c) => {
   return c.json(await service.call(c.req.param("id")));
 });
 
-// ── コーデ ──
-app.get("/api/looks", async (c) => {
-  const raw = c.req.query("season");
-  if (raw !== undefined && !(SEASONS as readonly string[]).includes(raw)) throw new AppError(400, "季節の指定が正しくない");
-  const queries = new LookQueries(c.env.DB);
-  const [looks, counts] = await Promise.all([queries.list((raw as Season | undefined) ?? null), queries.seasonCounts()]);
-  return c.json({ looks, counts } satisfies LooksResponse);
-});
-
-app.get("/api/looks/:id", async (c) => {
-  const look = await new LookQueries(c.env.DB).find(c.req.param("id"));
-  if (!look) throw notFound("コーデ");
-  return c.json(look);
-});
+// ── コーデ・アイテム・枠 ──
+app.route("/api/looks", lookRoutes);
+app.route("/api/items", itemRoutes);
+app.route("/api/slots", slotRoutes);
 
 // ── 画像 ──
 app.get("/img/:kind/:id", async (c) => {

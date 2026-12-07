@@ -7,6 +7,7 @@
 ```bash
 npm install
 npm run db:migrate:local   # ローカルの D1 にテーブルを作る（最初の 1 回と、migrations/ を足したとき）
+npm run db:seed:local      # 試作のデータ（コーデ 8 件・アイテム 27 件）を入れる。2 回流しても重複しない
 npm run dev                # http://localhost:5273
 ```
 

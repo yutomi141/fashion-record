@@ -51,6 +51,7 @@ export const UPLOAD_MAX_SIDE = 1600;
 export type Rect = { x: number; y: number; w: number; h: number };
 export const FULL_RECT: Rect = { x: 0, y: 0, w: 1, h: 1 };
 
+// 登録案の中の新しいアイテム
 export type NewItemInput = {
   category: Category;
   subcategory?: string | null;
@@ -128,6 +129,45 @@ export type InboxEntry = {
 
 export type LooksResponse = { looks: LookSummary[]; counts: Record<Season, number> };
 export type ApiError = { error: string };
+export type OkResponse = { ok: true };
+export type CreatedResponse = { id: string };
+
+// コーデの一覧の絞り込み（すべて／揃った／あと1点）
+export const LOOK_FILTERS = ["all", "complete", "oneLeft"] as const;
+export type LookFilter = (typeof LOOK_FILTERS)[number];
+export const LOOK_FILTER_LABEL: Record<LookFilter, string> = { all: "すべて", complete: "揃った", oneLeft: "あと1点" };
+
+// アイテムの一覧の絞り込み（すべて／所有／気になる）
+export const OWNERSHIP_FILTERS = ["all", "owned", "wanted"] as const;
+export type OwnershipFilter = (typeof OWNERSHIP_FILTERS)[number];
+export const OWNERSHIP_FILTER_LABEL: Record<OwnershipFilter, string> = { all: "すべて", owned: "所有", wanted: "気になる" };
+
+// 「自分で組む」コーデの作成。写真と出どころは持たない
+export type NewLookInput = { title: string; seasons: Season[]; itemIds: string[] };
+// コーデの更新。itemIds の並びがそのまま枠の並びになる。残るアイテムの枠は代用を保つ
+export type LookUpdateInput = NewLookInput & { sourceAccount?: string | null; sourceUrl?: string | null };
+
+// アイテムの作成・更新。所有は作成のときだけ受け付け、更新では所有の切り替えの API を使う
+export type ItemInput = {
+  category: Category;
+  subcategory?: string | null;
+  brand?: string | null;
+  name: string;
+  color?: string | null;
+  size?: string | null;
+  price?: number | null;
+  productUrl?: string | null;
+  owned?: boolean;
+};
+
+// 一覧のアイテム。lookCount は、お手本か代用として使っているコーデの件数（同じコーデは 1 回）
+export type ItemSummary = Item & { lookCount: number };
+export type ItemsResponse = { items: ItemSummary[] };
+// 詳細のアイテム。お手本・代用として使われている枠の数は、削除できるかの判断に使う
+export type ItemDetail = Item & { looks: LookSummary[]; modelSlotCount: number; substituteSlotCount: number };
+// 所有の切り替え・削除で、解除した代用の数
+export type OwnedResponse = { item: Item; clearedSubstitutes: number };
+export type DeleteItemResponse = { ok: true; clearedSubstitutes: number };
 
 export type ApiKeySummary = { id: string; name: string; createdAt: string; revokedAt: string | null };
 export type GrantSummary = { id: string; name: string; redirectUri: string | null; createdAt: string };
