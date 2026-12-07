@@ -1,20 +1,32 @@
-import { useEffect, useState } from "react";
-
-type Health = "確認中" | "接続できた" | "接続できない";
+import { api } from "./lib/api";
+import { useLoad, useRoute } from "./lib/hooks";
+import { Home } from "./screens/Home";
+import { Inbox } from "./screens/Inbox";
+import { LookDetail } from "./screens/LookDetail";
 
 export function App() {
-  const [health, setHealth] = useState<Health>("確認中");
-
-  useEffect(() => {
-    fetch("/api/health")
-      .then((res) => setHealth(res.ok ? "接続できた" : "接続できない"))
-      .catch(() => setHealth("接続できない"));
-  }, []);
+  const route = useRoute();
+  // 下のタブに出す、未整理の残りの枚数
+  const inbox = useLoad(() => api.inbox(), "tabs");
+  const pending = inbox.data?.inbox.filter((entry) => entry.status !== "registered").length ?? 0;
+  const onHome = route.page === "home" || route.page === "look";
 
   return (
-    <main className="page">
-      <h1>ふくログ</h1>
-      <p>サーバー: {health}</p>
-    </main>
+    <>
+      <main>
+        {route.page === "home" ? <Home /> : null}
+        {route.page === "look" ? <LookDetail id={route.id} /> : null}
+        {route.page === "inbox" ? <Inbox onChanged={inbox.reload} /> : null}
+      </main>
+      <nav className="tabs">
+        <a href="#/" aria-current={onHome ? "page" : undefined}>
+          コーデ
+        </a>
+        <a href="#/inbox" aria-current={route.page === "inbox" ? "page" : undefined}>
+          未整理
+          {pending > 0 ? <small className="badge">{pending}</small> : null}
+        </a>
+      </nav>
+    </>
   );
 }

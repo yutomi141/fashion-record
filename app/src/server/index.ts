@@ -1,20 +1,100 @@
 import { Hono } from "hono";
+import { type LooksResponse, SEASONS, type Season } from "../shared/domain";
+import { AppError, notFound } from "./errors";
+import { LookQueries } from "./queries/lookQueries";
+import { ConfirmDraft } from "./services/confirmDraft";
+import { InboxService } from "./services/inboxService";
+import { draftPayloadSchema, firstIssue } from "./validation";
+
+// 配信する画像のキーは、このサーバーが付けた形だけを通す
+const IMAGE_KEY = /^(inbox|items|worn)\/[0-9a-f-]{36}$/;
+const IMAGE_CACHE = "private, max-age=86400";
 
 const app = new Hono<{ Bindings: Env }>();
 
+const inboxService = (env: Env) => new InboxService(env.DB, env.IMAGES);
+
+async function readJson(req: Request): Promise<unknown> {
+  try {
+    return await req.json();
+  } catch {
+    throw new AppError(400, "送られた内容を読み取れない");
+  }
+}
+function parseDraftPayload(body: unknown) {
+  const parsed = draftPayloadSchema.safeParse(body);
+  if (!parsed.success) throw new AppError(400, firstIssue(parsed.error));
+  return parsed.data;
+}
+
 // 動作確認用。D1 に接続できることも合わせて確かめる
 app.get("/api/health", async (c) => {
-  try {
-    await c.env.DB.prepare("SELECT 1").first();
-    return c.json({ ok: true });
-  } catch (e) {
-    console.error("D1 に接続できない", e);
-    return c.json({ ok: false, error: "データベースに接続できない" }, 500);
-  }
+  await c.env.DB.prepare("SELECT 1").first();
+  return c.json({ ok: true });
+});
+
+// ── 未整理 ──
+app.get("/api/inbox", async (c) => c.json({ inbox: await inboxService(c.env).list() }));
+
+app.post("/api/inbox", async (c) => {
+  const form = await c.req.parseBody().catch(() => {
+    throw new AppError(400, "送られた内容を読み取れない");
+  });
+  const file = form.image;
+  if (!(file instanceof File)) throw new AppError(400, "画像を選ぶ");
+  const created = await inboxService(c.env).upload(file, Number(form.width), Number(form.height));
+  return c.json(created, 201);
+});
+
+app.post("/api/inbox/:id/drafts", async (c) => {
+  const payload = parseDraftPayload(await readJson(c.req.raw));
+  return c.json(await inboxService(c.env).createDraft(c.req.param("id"), payload), 201);
+});
+
+app.put("/api/drafts/:id", async (c) => {
+  const payload = parseDraftPayload(await readJson(c.req.raw));
+  await inboxService(c.env).updateDraft(c.req.param("id"), payload);
+  return c.json({ ok: true });
+});
+
+app.post("/api/drafts/:id/confirm", async (c) => {
+  const service = new ConfirmDraft(c.env.DB, inboxService(c.env));
+  return c.json(await service.call(c.req.param("id")));
+});
+
+// ── コーデ ──
+app.get("/api/looks", async (c) => {
+  const raw = c.req.query("season");
+  if (raw !== undefined && !(SEASONS as readonly string[]).includes(raw)) throw new AppError(400, "季節の指定が正しくない");
+  const queries = new LookQueries(c.env.DB);
+  const [looks, counts] = await Promise.all([queries.list((raw as Season | undefined) ?? null), queries.seasonCounts()]);
+  return c.json({ looks, counts } satisfies LooksResponse);
+});
+
+app.get("/api/looks/:id", async (c) => {
+  const look = await new LookQueries(c.env.DB).find(c.req.param("id"));
+  if (!look) throw notFound("コーデ");
+  return c.json(look);
+});
+
+// ── 画像 ──
+app.get("/img/:kind/:id", async (c) => {
+  const key = `${c.req.param("kind")}/${c.req.param("id")}`;
+  if (!IMAGE_KEY.test(key)) throw notFound("画像");
+  const object = await c.env.IMAGES.get(key);
+  if (!object) throw notFound("画像");
+  return new Response(object.body, {
+    headers: {
+      "Content-Type": object.httpMetadata?.contentType ?? "application/octet-stream",
+      "Cache-Control": IMAGE_CACHE,
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 });
 
 app.notFound((c) => c.json({ error: "見つからない" }, 404));
 app.onError((e, c) => {
+  if (e instanceof AppError) return c.json({ error: e.message }, e.status);
   console.error(e);
   return c.json({ error: "サーバーでエラーが起きた" }, 500);
 });
