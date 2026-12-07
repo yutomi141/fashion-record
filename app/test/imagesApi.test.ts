@@ -307,7 +307,7 @@ describe("服を並べた絵の材料", () => {
     });
     expect(pieces?.[0]?.substitute?.imageUrl).toMatch(/^\/img\/items\//);
     expect(pieces?.[1]).toEqual({
-      item: { id: pants, category: "pants", name: "デニム", imageUrl: null, crop: null, owned: false },
+      item: { id: pants, category: "pants", brand: null, name: "デニム", imageUrl: null, crop: null, owned: false },
       substitute: null,
       anyOwned: false,
     });

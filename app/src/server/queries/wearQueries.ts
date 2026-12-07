@@ -1,3 +1,4 @@
+import type { LookWear } from "../../shared/domain";
 import type { Actor } from "../services/activityLog";
 
 export type WearSearch = { from: string; to: string; itemId: string | null; lookId: string | null; limit: number };
@@ -17,9 +18,31 @@ type WearItemRow = { wear_id: string; id: string; brand: string | null; name: st
 
 const IDS_IN_JSON = "SELECT value FROM json_each(?1)";
 
-// 着た記録の読み取り（AI の search_wears）
+type LookWearRow = { id: string; worn_on: string; actor: Actor; note: string | null; item_ids: string };
+
+// 着た記録の読み取り（AI の search_wears と、コーデの詳細の着た日の一覧）
 export class WearQueries {
   constructor(private readonly db: D1Database) {}
+
+  // コーデの着た記録を、新しい日から順にすべて返す（同じ日の同じコーデは 1 つの記録なので、日の数だけ並ぶ）
+  async forLook(lookId: string): Promise<LookWear[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT w.id, w.worn_on, w.actor, w.note,
+           (SELECT json_group_array(wi.item_id) FROM wear_items wi WHERE wi.wear_id = w.id) AS item_ids
+         FROM wears w WHERE w.look_id = ?1
+         ORDER BY w.worn_on DESC, w.created_at DESC, w.id`,
+      )
+      .bind(lookId)
+      .all<LookWearRow>();
+    return results.map((row) => ({
+      id: row.id,
+      wornOn: row.worn_on,
+      actor: row.actor,
+      note: row.note,
+      itemIds: JSON.parse(row.item_ids) as string[],
+    }));
+  }
 
   // 期間（from〜to、両端を含む）の着た記録を、新しい日から順に上限まで返す。itemId・lookId で絞り込める。
   // 着たアイテムは、出す記録の分を 1 回の問い合わせでまとめて取る

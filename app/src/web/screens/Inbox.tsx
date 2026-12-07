@@ -1,4 +1,4 @@
-import { type ChangeEvent, useState } from "react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import {
   CATEGORY_LABEL,
   type ConfirmDraftResponse,
@@ -20,7 +20,7 @@ import { Sheet } from "../components/Sheet";
 import { ItemThumb, StatusMessage, itemPlain, itemSpec } from "../components/parts";
 import { api, errorText } from "../lib/api";
 import { type ItemsById, itemsById } from "../lib/draftItems";
-import { notifyDataChanged, showToast, useDataVersion, useLoad } from "../lib/hooks";
+import { notifyDataChanged, showToast, useDataVersion, useLoad, useRefreshOnReturn } from "../lib/hooks";
 import { uploadToInbox } from "../lib/inboxUpload";
 import { currentSeason } from "../lib/season";
 import { DraftForm } from "./DraftForm";
@@ -32,6 +32,33 @@ type Failure = { key: string; message: string } | null;
 
 // 上に出す件数の並び（登録済みは一覧から隠し、件数だけ出す）
 const COUNTED: InboxStatus[] = ["waiting", "drafted", "registered"];
+// ほかのアプリ（AI など）から戻ったときに読み込み直す。見える・窓に戻るが続けて起きても、この間は 1 回だけ
+const RETURN_RELOAD_MIN_MS = 3000;
+// 貼り付けた画像の名前（送れなかったときの文に出る）
+const PASTED_NAME = "貼り付けた画像";
+// 2 枚をまとめられる未整理の状態
+const MERGEABLE: InboxStatus[] = ["waiting", "drafted"];
+
+// 2 枚をまとめる選び方。main は写真として使う 1 枚、info はアカウント名などが写った 1 枚
+type MergePick = { mainId: string | null; infoId: string | null };
+
+// クリップボードから画像を読めるブラウザか（読めなければ「貼り付け」のボタンを出さない）
+const canReadClipboard = (): boolean => typeof navigator !== "undefined" && typeof navigator.clipboard?.read === "function";
+
+// 貼り付けた画像を、名前の付いたファイルにする（種類から拡張子を付ける）
+const pastedFile = (blob: Blob, type: string): File => new File([blob], `${PASTED_NAME}.${type.split("/")[1] ?? "png"}`, { type });
+
+// 貼り付けの中の画像を取り出す
+function imagesFromPaste(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const fromItems = [...data.items].flatMap((item) => {
+    if (item.kind !== "file" || !item.type.startsWith("image/")) return [];
+    const file = item.getAsFile();
+    return file ? [pastedFile(file, item.type)] : [];
+  });
+  if (fromItems.length > 0) return fromItems;
+  return [...data.files].filter((file) => file.type.startsWith("image/")).map((file) => pastedFile(file, file.type));
+}
 
 // 登録案の 1 行（アイテム）
 function DraftItemRow({ item, items, shotUrl }: { item: DraftItem; items: ItemsById; shotUrl: string | null }) {
@@ -265,6 +292,43 @@ function LookDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard
   );
 }
 
+// 2 枚をまとめる画面: 待っている未整理を写真の並びで出し、1 枚目（写真）と 2 枚目（アカウント名）を押して選ぶ
+function MergePicker({ entries, pick, onPick }: { entries: InboxEntry[]; pick: MergePick; onPick: (entry: InboxEntry) => void }) {
+  const step = pick.mainId === null ? "main" : pick.infoId === null ? "info" : "done";
+  return (
+    <div className="merge-grid">
+      {entries.map((entry) => {
+        const role = entry.id === pick.mainId ? "main" : entry.id === pick.infoId ? "info" : null;
+        // アカウント名の 1 枚には、もう 1 枚を持っている未整理は選べない（サーバーも断る）
+        const pickable = role !== null || (step === "main" ? true : step === "info" ? entry.infoShots.length === 0 : false);
+        const firstDraft = entry.drafts[0];
+        return (
+          <button
+            type="button"
+            key={entry.id}
+            className={`merge-tile ${role ?? ""}`}
+            aria-pressed={role !== null}
+            disabled={!pickable}
+            onClick={() => onPick(entry)}
+          >
+            <span className="merge-shot">
+              {entry.imageUrl ? <img src={entry.imageUrl} alt="" loading="lazy" /> : <span className="no-image">画像なし</span>}
+              {role ? (
+                <span className="merge-badge" aria-hidden="true">
+                  {role === "main" ? "1" : "2"}
+                </span>
+              ) : null}
+            </span>
+            <span className="merge-caption">
+              {role === "main" ? "写真" : role === "info" ? "アカウント名" : firstDraft ? draftName(firstDraft) : INBOX_STATUS_LABEL[entry.status]}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 // 登録案の名前（トーストと確認の文に使う）
 const draftName = (draft: Draft): string => (draft.payload.kind === "items" ? `アイテムだけ ${draft.payload.items.length} 点` : draft.payload.title);
 
@@ -287,7 +351,10 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
   const [editing, setEditing] = useState<Editing>({ kind: "none" });
   const [acting, setActing] = useState<Acting>(null);
   const [failure, setFailure] = useState<Failure>(null);
+  // 2 枚をまとめる選び方。null なら普段の一覧
+  const [merge, setMerge] = useState<MergePick | null>(null);
   const known = itemsById(items.data?.items);
+  const uploadingRef = useRef(false);
 
   const refresh = () => {
     reload();
@@ -296,14 +363,70 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
     notifyDataChanged();
   };
 
+  // AI に未整理を片付けてもらって戻ってきたときなどに、一覧と下のタブの枚数を新しくする
+  useRefreshOnReturn(() => {
+    reload();
+    onChanged();
+  }, RETURN_RELOAD_MIN_MS);
+
+  // 写真を未整理に入れる（選んだ写真・貼り付けた画像で共通）。1 枚ずつ順に送り、1 枚が失敗しても残りは続ける
+  async function addFiles(files: File[]) {
+    if (files.length === 0 || uploadingRef.current) return;
+    uploadingRef.current = true;
+    try {
+      const { done, failures } = await uploadToInbox(files, setProgress);
+      setNotice([`${done} 枚を未整理に入れた`, ...failures]);
+      refresh();
+    } finally {
+      uploadingRef.current = false;
+    }
+  }
+  const addFilesRef = useRef(addFiles);
+  addFilesRef.current = addFiles;
+
   async function onFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = [...(event.target.files ?? [])];
     event.target.value = "";
-    if (files.length === 0) return;
-    // 1 枚ずつ順に送る。1 枚が失敗しても残りは続ける
-    const { done, failures } = await uploadToInbox(files, setProgress);
-    setNotice([`${done} 枚を未整理に入れた`, ...failures]);
-    refresh();
+    await addFiles(files);
+  }
+
+  // 画面に画像を貼り付けたら、未整理に入れる（文字の貼り付けは、そのまま入力欄へ通す）
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const files = imagesFromPaste(event.clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      void addFilesRef.current(files);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, []);
+
+  // 「貼り付け」のボタン。クリップボードの画像を読んで未整理に入れる
+  async function pasteFromClipboard() {
+    if (uploadingRef.current) return;
+    let clipboardItems: ClipboardItems;
+    try {
+      clipboardItems = await navigator.clipboard.read();
+    } catch {
+      setNotice(["クリップボードを読めなかった。画像をコピーしてから、もう一度押す"]);
+      return;
+    }
+    const files: File[] = [];
+    for (const item of clipboardItems) {
+      const type = item.types.find((t) => t.startsWith("image/"));
+      if (!type) continue;
+      try {
+        files.push(pastedFile(await item.getType(type), type));
+      } catch {
+        // 読めなかった 1 つは飛ばし、残りを入れる
+      }
+    }
+    if (files.length === 0) {
+      setNotice(["クリップボードに画像が無い。画像をコピーしてから押す"]);
+      return;
+    }
+    await addFiles(files);
   }
 
   // 連打で二重に送らないよう、操作は 1 つずつ行う
@@ -341,6 +464,20 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
     });
   };
 
+  // AI が破棄をすすめた未整理。理由が見えているので、確認を出さずに破棄する
+  const discardSuggested = (entry: InboxEntry) =>
+    void act(entry.id, "discard", async () => {
+      await api.discardInbox(entry.id);
+      return "画像を破棄した";
+    });
+
+  // AI の破棄のおすすめを取り下げて、残す
+  const keepEntry = (entry: InboxEntry) =>
+    void act(entry.id, "keep", async () => {
+      await api.clearDiscardSuggestion(entry.id);
+      return "残した";
+    });
+
   // AI が間違えてまとめた 1 枚を、別の未整理に戻す（消さないので確認は出さない）
   const separateShot = (shotId: string) =>
     void act(shotId, "separate", async () => {
@@ -350,6 +487,32 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
 
   const entries = data?.inbox ?? [];
   const pending = entries.filter((entry) => entry.status !== "registered");
+  const mergeable = entries.filter((entry) => MERGEABLE.includes(entry.status));
+  // 読み込み直しで消えた未整理は、選んでいないことにする
+  const mergePick: MergePick = {
+    mainId: merge?.mainId && mergeable.some((e) => e.id === merge.mainId) ? merge.mainId : null,
+    infoId: merge?.infoId && mergeable.some((e) => e.id === merge.infoId) ? merge.infoId : null,
+  };
+  const mergeInfo = mergeable.find((entry) => entry.id === mergePick.infoId);
+  const infoDrafts = mergeInfo?.drafts.filter((draft) => draft.status === "open").length ?? 0;
+
+  // 押した未整理を、1 枚目（写真）→ 2 枚目（アカウント名）の順に選ぶ。選んだものをもう一度押すと外す
+  const pickForMerge = (entry: InboxEntry) => {
+    setFailure(null);
+    if (entry.id === mergePick.mainId) return setMerge({ mainId: null, infoId: null });
+    if (entry.id === mergePick.infoId) return setMerge({ ...mergePick, infoId: null });
+    if (mergePick.mainId === null) return setMerge({ mainId: entry.id, infoId: null });
+    if (mergePick.infoId === null) return setMerge({ ...mergePick, infoId: entry.id });
+  };
+  const runMerge = () => {
+    const { mainId, infoId } = mergePick;
+    if (mainId === null || infoId === null) return;
+    void act("merge", "merge", async () => {
+      await api.mergeInbox(mainId, infoId);
+      setMerge(null);
+      return "2 枚を 1 件にまとめた";
+    });
+  };
   const counts = Object.fromEntries(COUNTED.map((status) => [status, entries.filter((e) => e.status === status).length])) as Record<InboxStatus, number>;
   const editingEntry = editing.kind === "none" ? undefined : entries.find((entry) => entry.id === editing.entryId);
   const editingDraft = editing.kind === "edit" ? editingEntry?.drafts.find((d) => d.id === editing.draftId) : undefined;
@@ -361,6 +524,19 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
     <>
       <header className="page-head">
         <h1>未整理</h1>
+        {merge === null && mergeable.length >= 2 ? (
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => {
+              setFailure(null);
+              setMerge({ mainId: null, infoId: null });
+            }}
+            disabled={acting !== null}
+          >
+            2 枚をまとめる
+          </button>
+        ) : null}
       </header>
       <p className="page-note">
         スクショや服の写真を入れておく場所。
@@ -368,10 +544,17 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
       {data ? (
         <p className="page-note counts">{COUNTED.map((status) => `${INBOX_STATUS_LABEL[status]} ${counts[status]}`).join("・")}</p>
       ) : null}
-      <label className={`upload ${progress ? "busy" : ""}`}>
-        {progress || "スクショ・写真を追加"}
-        <input type="file" accept="image/*" multiple onChange={onFiles} disabled={progress !== ""} />
-      </label>
+      <div className="upload-row">
+        <label className={`upload ${progress ? "busy" : ""}`}>
+          {progress || "スクショ・写真を追加"}
+          <input type="file" accept="image/*" multiple onChange={onFiles} disabled={progress !== ""} />
+        </label>
+        {canReadClipboard() ? (
+          <button type="button" className="paste-btn" onClick={() => void pasteFromClipboard()} disabled={progress !== ""}>
+            貼り付け
+          </button>
+        ) : null}
+      </div>
       {notice.length > 0 ? (
         <div className="notice" role="status">
           {notice.map((line) => (
@@ -382,13 +565,48 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
 
       <StatusMessage loading={loading && !data} error={error} onRetry={reload} />
       {items.error ? <p className="page-note">登録済みのアイテムを読み込めなかったため、アイテムの名前と候補を出せない（{items.error}）。</p> : null}
+      {merge !== null ? (
+        <div className="merge-guide">
+          <p className="merge-step">
+            {mergePick.mainId === null
+              ? "1 枚目：写真として使う方を押す"
+              : mergePick.infoId === null
+                ? "2 枚目：アカウント名が写った方を押す"
+                : "この 2 枚を 1 件にまとめる"}
+          </p>
+          <p className="field-note">
+            2 枚目は、1 枚目に添える「同じ投稿のもう 1 枚」になる。
+            {infoDrafts > 0 ? `2 枚目の登録案（${infoDrafts} 件）は破棄する。` : ""}
+          </p>
+          {failure?.key === "merge" ? (
+            <p className="error" role="alert">
+              {failure.message}
+            </p>
+          ) : null}
+          <MergePicker entries={mergeable} pick={mergePick} onPick={pickForMerge} />
+        </div>
+      ) : null}
       {data && pending.length === 0 ? <p className="empty">未整理のスクショは無い</p> : null}
-      {pending.map((entry) => {
+      {merge !== null ? null : pending.map((entry) => {
         const busy = acting !== null;
         const discarding = acting?.key === entry.id;
         return (
           <section className="inbox-item" key={entry.id}>
             <div className={`inbox-state ${entry.status === "drafted" ? "ready" : ""}`}>{INBOX_STATUS_LABEL[entry.status]}</div>
+            {entry.discardSuggestion ? (
+              <div className="suggest-banner">
+                <p className="suggest-title">AI のおすすめ：破棄（{entry.discardSuggestion.reasonLabel}）</p>
+                {entry.discardSuggestion.note ? <p className="suggest-note">{entry.discardSuggestion.note}</p> : null}
+                <div className="suggest-actions">
+                  <button type="button" className="btn small danger" onClick={() => discardSuggested(entry)} disabled={busy}>
+                    {discarding && acting?.label === "discard" ? "破棄中" : "破棄する"}
+                  </button>
+                  <button type="button" className="btn small" onClick={() => keepEntry(entry)} disabled={busy}>
+                    {discarding && acting?.label === "keep" ? "残している" : "残す"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {entry.status === "waiting" ? (
               <div className="waiting">
                 {entry.imageUrl ? <img src={entry.imageUrl} alt="アップロードしたスクショ" loading="lazy" /> : <div className="no-image">画像なし</div>}
@@ -412,7 +630,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
               <div className="info-shot" key={shot.id}>
                 {shot.imageUrl ? <img src={shot.imageUrl} alt="同じ投稿のもう 1 枚" loading="lazy" /> : <div className="no-image">画像なし</div>}
                 <div>
-                  <p className="info-shot-text">同じ投稿のもう 1 枚。AI がアカウント名をここから読んだ。</p>
+                  <p className="info-shot-text">同じ投稿のもう 1 枚。アカウント名はここから読む。</p>
                   <button type="button" className="link quiet" onClick={() => separateShot(shot.id)} disabled={busy}>
                     {acting?.key === shot.id ? "分けている" : "別の投稿なので分ける"}
                   </button>
@@ -434,13 +652,24 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
                 {entry.drafts.length === 0 ? "手で登録案を作る" : "この画像からもう 1 件作る"}
               </button>
               <button type="button" className="link quiet danger" onClick={() => discardEntry(entry)} disabled={busy}>
-                {discarding ? "破棄中" : "この画像を破棄"}
+                {discarding && acting?.label === "discard" ? "破棄中" : "この画像を破棄"}
               </button>
             </div>
           </section>
         );
       })}
-      {counts.registered > 0 ? <p className="page-note tail">登録済み {counts.registered} 枚</p> : null}
+      {counts.registered > 0 && merge === null ? <p className="page-note tail">登録済み {counts.registered} 枚</p> : null}
+      {merge !== null ? (
+        <div className="select-bar merge-bar" role="toolbar" aria-label="2 枚をまとめる">
+          <span>{[mergePick.mainId, mergePick.infoId].filter(Boolean).length}/2 枚</span>
+          <button type="button" className="btn" onClick={() => setMerge(null)} disabled={acting !== null}>
+            やめる
+          </button>
+          <button type="button" className="btn primary" onClick={runMerge} disabled={acting !== null || mergePick.mainId === null || mergePick.infoId === null}>
+            {acting?.key === "merge" ? "まとめている" : "まとめる"}
+          </button>
+        </div>
+      ) : null}
 
       <Sheet open={sheetEntry !== undefined} onClose={closeSheet} label="登録案">
         {sheetEntry ? (
@@ -450,6 +679,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
             initial={editingDraft?.payload ?? null}
             items={known}
             defaultSeason={currentSeason()}
+            storageKey={editing.kind === "edit" ? `draft:${editing.draftId}:v${sheetEntry.version}` : `draft:new:${sheetEntry.id}:v${sheetEntry.version}`}
             onCancel={closeSheet}
             onSubmit={async (payload) => {
               if (editing.kind === "edit") {

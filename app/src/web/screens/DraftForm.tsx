@@ -21,8 +21,9 @@ import { findSameItem, isIdentified, similarItems } from "../../shared/itemMatch
 import { CropEditor } from "../components/CropEditor";
 import { CroppedImage } from "../components/CroppedImage";
 import { TagEditor } from "../components/TagEditor";
-import { ItemThumb, itemPlain, itemSpec } from "../components/parts";
+import { ItemThumb, RestoredNote, itemPlain, itemSpec } from "../components/parts";
 import type { ItemsById, KnownItem } from "../lib/draftItems";
+import { usePersistentForm } from "../lib/hooks";
 
 // 新しいアイテムの入力欄（文字のまま持つ）。範囲と商品画像は AI が付けたものを保つ
 type NewFields = {
@@ -108,6 +109,92 @@ const isBlank = (row: Row) =>
 // 種類ごとの、空の登録案のアイテムの並び
 const defaultRows = (kind: DraftKind): Row[] => (kind === "items" ? [newRow(blankFields("tops"))] : [newRow(blankFields("tops")), newRow(blankFields("pants"))]);
 
+// フォーム全体の入力。書きかけとして端末に残す（画像は持たず、切り抜き範囲と商品画像のキーだけ）
+type DraftFields = {
+  kind: DraftKind;
+  title: string;
+  seasons: Season[];
+  account: string;
+  sourceUrl: string;
+  crop: Rect;
+  tags: string[];
+  rows: Row[];
+};
+
+function initialDraftFields(initial: DraftPayload | null, defaultSeason: Season): DraftFields {
+  const kind: DraftKind = initial?.kind === "items" ? "items" : "look";
+  const lookInitial = initial && initial.kind !== "items" ? initial : null;
+  return {
+    kind,
+    title: lookInitial?.title ?? "",
+    seasons: lookInitial?.seasons ?? [defaultSeason],
+    account: lookInitial?.sourceAccount ?? "",
+    sourceUrl: lookInitial?.sourceUrl ?? "",
+    crop: lookInitial?.crop ?? FULL_RECT,
+    tags: lookInitial?.tags ?? [],
+    rows: initial ? initial.items.map(rowFromDraft) : defaultRows(kind),
+  };
+}
+
+// ── 残っていた書きかけを確かめる（形の合わないものは捨てる） ──
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isRect = (value: unknown): value is Rect =>
+  isObject(value) && (["x", "y", "w", "h"] as const).every((name) => typeof value[name] === "number" && Number.isFinite(value[name]));
+const stringList = (value: unknown): string[] | null => (Array.isArray(value) && value.every((v) => typeof v === "string") ? value : null);
+
+function restoreFields(value: unknown): NewFields | null {
+  if (!isObject(value)) return null;
+  const category = CATEGORIES.find((c) => c === value.category);
+  if (!category) return null;
+  const text = (name: keyof NewFields) => (typeof value[name] === "string" ? (value[name] as string) : "");
+  return {
+    category,
+    subcategory: text("subcategory"),
+    brand: text("brand"),
+    name: text("name"),
+    color: text("color"),
+    size: text("size"),
+    price: text("price"),
+    productUrl: text("productUrl"),
+    crop: isRect(value.crop) ? value.crop : null,
+    imageKey: typeof value.imageKey === "string" ? value.imageKey : null,
+  };
+}
+
+function restoreRow(value: unknown): Row | null {
+  if (!isObject(value)) return null;
+  if (value.kind === "existing" && typeof value.itemId === "string") {
+    return { key: nextKey++, kind: "existing", itemId: value.itemId, previous: value.previous === null ? null : restoreFields(value.previous) };
+  }
+  if (value.kind !== "new") return null;
+  const fields = restoreFields(value.fields);
+  return fields ? newRow(fields) : null;
+}
+
+function sanitizeDraftFields(raw: unknown, initial: DraftFields, editing: boolean): DraftFields | null {
+  if (!isObject(raw)) return null;
+  // 直すときは種類を変えられないので、種類が違う書きかけは使わない
+  const kind = DRAFT_KINDS.find((k) => k === raw.kind);
+  if (!kind || (editing && initial.kind !== kind)) return null;
+  if (!Array.isArray(raw.rows)) return null;
+  const rows = raw.rows.map(restoreRow);
+  if (rows.some((row) => row === null)) return null;
+  const seasons = stringList(raw.seasons);
+  return {
+    kind,
+    title: typeof raw.title === "string" ? raw.title : initial.title,
+    seasons: seasons ? SEASONS.filter((s) => seasons.includes(s)) : initial.seasons,
+    account: typeof raw.account === "string" ? raw.account : initial.account,
+    sourceUrl: typeof raw.sourceUrl === "string" ? raw.sourceUrl : initial.sourceUrl,
+    crop: isRect(raw.crop) ? raw.crop : initial.crop,
+    tags: stringList(raw.tags) ?? initial.tags,
+    rows: rows as Row[],
+  };
+}
+
+// 書きかけを比べるときは、行の番号（画面の中だけで使う key）を見ない
+const withoutKeys = (fields: DraftFields) => ({ ...fields, rows: fields.rows.map(({ key: _key, ...row }) => row) });
+
 // 同じアイテムの判定の、入力中の行への表示
 // onPick が無い場合（アイテムだけの登録案）は、登録済みのアイテムを選ぶ候補を出さない
 function MatchHint({ fields, items, onPick }: { fields: NewFields; items: KnownItem[]; onPick?: (item: KnownItem) => void }) {
@@ -139,12 +226,14 @@ function MatchHint({ fields, items, onPick }: { fields: NewFields; items: KnownI
   );
 }
 
-// 登録案の作成と修正。切り抜き範囲は CropEditor で直す
+// 登録案の作成と修正。切り抜き範囲は CropEditor で直す。
+// storageKey は書きかけを端末に残す場所（未整理・登録案と、その版ごと）。版が変わった（AI が直した）ら、古い書きかけは使わない
 export function DraftForm({
   shotUrl,
   initial,
   items,
   defaultSeason,
+  storageKey,
   onSubmit,
   onCancel,
 }: {
@@ -152,20 +241,23 @@ export function DraftForm({
   initial: DraftPayload | null;
   items: ItemsById;
   defaultSeason: Season;
+  storageKey: string;
   onSubmit: (payload: DraftPayload) => Promise<void>;
   onCancel: () => void;
 }) {
+  // 初めの値は開いたときに 1 回だけ作る（行の番号を描くたびに増やさない）
+  const [initialFields] = useState(() => initialDraftFields(initial, defaultSeason));
+  const form = usePersistentForm(storageKey, initialFields, (raw, base) => sanitizeDraftFields(raw, base, initial !== null), withoutKeys);
   // 種類は、作るときだけ選べる。直すときは元の登録案の種類のまま
-  const [kind, setKind] = useState<DraftKind>(initial?.kind === "items" ? "items" : "look");
-  const lookInitial = initial && initial.kind !== "items" ? initial : null;
+  const { kind, title, seasons, account, sourceUrl, crop, tags, rows } = form.value;
   const itemsOnly = kind === "items";
-  const [title, setTitle] = useState(lookInitial?.title ?? "");
-  const [seasons, setSeasons] = useState<Season[]>(lookInitial?.seasons ?? [defaultSeason]);
-  const [account, setAccount] = useState(lookInitial?.sourceAccount ?? "");
-  const [sourceUrl, setSourceUrl] = useState(lookInitial?.sourceUrl ?? "");
-  const [crop, setCrop] = useState<Rect>(lookInitial?.crop ?? FULL_RECT);
-  const [tags, setTags] = useState<string[]>(lookInitial?.tags ?? []);
-  const [rows, setRows] = useState<Row[]>(() => (initial ? initial.items.map(rowFromDraft) : defaultRows(kind)));
+  const setTitle = (value: string) => form.patch({ title: value });
+  const setAccount = (value: string) => form.patch({ account: value });
+  const setSourceUrl = (value: string) => form.patch({ sourceUrl: value });
+  const setCrop = (value: Rect) => form.patch({ crop: value });
+  const setTags = (value: string[]) => form.patch({ tags: value });
+  const setRows = (update: Row[] | ((list: Row[]) => Row[])) =>
+    form.setValue((prev) => ({ ...prev, rows: typeof update === "function" ? update(prev.rows) : update }));
   const [editingCrop, setEditingCrop] = useState(false);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
@@ -176,14 +268,13 @@ export function DraftForm({
   const replaceRow = (key: number, next: Row) => setRows((list) => list.map((row) => (row.key === key ? next : row)));
   const removeRow = (key: number) => setRows((list) => list.filter((row) => row.key !== key));
   const toggleSeason = (season: Season) =>
-    setSeasons((list) => (list.includes(season) ? list.filter((s) => s !== season) : [...list, season]));
+    form.setValue((prev) => ({ ...prev, seasons: prev.seasons.includes(season) ? prev.seasons.filter((s) => s !== season) : [...prev.seasons, season] }));
 
   // 種類を切り替える。まだ何も入れていなければ、その種類の空の並びにする
   const switchKind = (next: DraftKind) => {
     if (next === kind) return;
-    setKind(next);
     setError("");
-    if (rows.every(isBlank)) setRows(defaultRows(next));
+    form.setValue((prev) => ({ ...prev, kind: next, rows: prev.rows.every(isBlank) ? defaultRows(next) : prev.rows }));
   };
 
   async function submitItems() {
@@ -198,6 +289,7 @@ export function DraftForm({
     setSending(true);
     try {
       await onSubmit({ kind: "items", items: converted });
+      form.clear();
     } catch (e) {
       setError(e instanceof Error ? e.message : "登録案を保存できなかった");
       setSending(false);
@@ -238,6 +330,7 @@ export function DraftForm({
         items: converted,
         tags,
       });
+      form.clear();
     } catch (e) {
       setError(e instanceof Error ? e.message : "登録案を保存できなかった");
       setSending(false);
@@ -262,6 +355,7 @@ export function DraftForm({
   return (
     <form onSubmit={submit} noValidate>
       <h2>{initial ? `${itemsOnly ? "アイテムだけの" : ""}登録案を直す` : "登録案を作る"}</h2>
+      {form.restored ? <RestoredNote onReset={form.reset} disabled={sending} /> : null}
       {initial ? null : (
         <div className="field">
           <span>種類</span>
@@ -388,7 +482,15 @@ export function DraftForm({
         {error}
       </p>
       <div className="actions">
-        <button type="button" className="btn" onClick={onCancel} disabled={sending}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            form.clear();
+            onCancel();
+          }}
+          disabled={sending}
+        >
           やめる
         </button>
         <button type="submit" className="btn primary" disabled={sending}>

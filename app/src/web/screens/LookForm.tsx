@@ -1,14 +1,47 @@
 import { type FormEvent, useState } from "react";
 import { CATEGORIES, CATEGORY_LABEL, type ItemSummary, LIMITS, type LookDetail, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
 import { GarmentShape } from "../components/GarmentShape";
-import { FilePick, ItemThumb, StatusMessage, itemPlain } from "../components/parts";
+import { FilePick, ItemThumb, RestoredNote, StatusMessage, itemPlain } from "../components/parts";
+import { SearchBox } from "../components/SearchBox";
 import { TagEditor } from "../components/TagEditor";
 import { api, errorText } from "../lib/api";
-import { notifyDataChanged, showToast, useBusy, useLoad } from "../lib/hooks";
+import { mergeSameShape, notifyDataChanged, showToast, useBusy, useLoad, usePersistentForm } from "../lib/hooks";
+import { matchItem } from "../lib/itemSearch";
 import { resizeImage } from "../lib/resizeImage";
 import { ItemForm } from "./ItemForm";
 
-export type LookFormMode = { kind: "create"; season: Season } | { kind: "edit"; look: LookDetail };
+// base は「これを元に組む」の元のコーデ（アイテムを選んだ状態・季節を写して開く。名前は空のまま）
+export type LookBase = { lookId: string; title: string; itemIds: string[]; seasons: Season[] };
+export type LookFormMode = { kind: "create"; season: Season; base?: LookBase } | { kind: "edit"; look: LookDetail };
+
+// 書きかけとして端末に残す欄（写真・出どころ・メモは残さない）
+type LookFields = { title: string; seasons: Season[]; selected: string[]; tags: string[] };
+
+function initialFields(mode: LookFormMode): LookFields {
+  if (mode.kind === "edit") {
+    const { look } = mode;
+    return { title: look.title, seasons: look.seasons, selected: look.slots.map((slot) => slot.item.id), tags: look.tags };
+  }
+  return { title: "", seasons: mode.base?.seasons ?? [mode.season], selected: mode.base?.itemIds ?? [], tags: [] };
+}
+
+// 残っていた書きかけの季節・アイテム・タグが、文字の並びであるものだけ使う
+function sanitizeFields(raw: unknown, initial: LookFields): LookFields | null {
+  const merged = mergeSameShape(raw, initial);
+  if (!merged) return null;
+  const strings = (list: unknown[]) => list.filter((value): value is string => typeof value === "string");
+  return {
+    title: merged.title,
+    seasons: SEASONS.filter((season) => (merged.seasons as unknown[]).includes(season)),
+    selected: strings(merged.selected),
+    tags: strings(merged.tags),
+  };
+}
+
+const formKey = (mode: LookFormMode): string | null => {
+  if (mode.kind === "edit") return null;
+  return mode.base ? `look:from:${mode.base.lookId}` : "look:create";
+};
 
 const categoryRank = (item: ItemSummary) => CATEGORIES.indexOf(item.category);
 
@@ -18,15 +51,19 @@ function sortForChoice(items: ItemSummary[], selected: string[]): ItemSummary[] 
   return [...items].sort((a, b) => rank(a) - rank(b) || categoryRank(a) - categoryRank(b));
 }
 
-// 「自分で組む」コーデの作成と、コーデの編集（名前・季節・出どころ・アイテムの入れ替え）
+// 「自分で組む」コーデの作成と、コーデの編集（名前・季節・出どころ・着方のメモ・アイテムの入れ替え）。
+// 作るときは、書きかけを端末に残す
 export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDone: (id: string) => void; onCancel: () => void }) {
   const editing = mode.kind === "edit" ? mode.look : null;
-  const [title, setTitle] = useState(editing?.title ?? "");
-  const [seasons, setSeasons] = useState<Season[]>(editing?.seasons ?? [mode.kind === "create" ? mode.season : "spring"]);
+  const base = mode.kind === "create" ? mode.base : undefined;
+  const form = usePersistentForm(formKey(mode), initialFields(mode), sanitizeFields);
+  const { title, seasons, selected, tags } = form.value;
+  const setTags = (next: string[]) => form.patch({ tags: next });
+  const setSelected = (update: (list: string[]) => string[]) => form.setValue((prev) => ({ ...prev, selected: update(prev.selected) }));
   const [account, setAccount] = useState(editing?.sourceAccount ?? "");
   const [sourceUrl, setSourceUrl] = useState(editing?.sourceUrl ?? "");
-  const [selected, setSelected] = useState<string[]>(editing?.slots.map((slot) => slot.item.id) ?? []);
-  const [tags, setTags] = useState<string[]>(editing?.tags ?? []);
+  const [note, setNote] = useState(editing?.note ?? "");
+  const [query, setQuery] = useState("");
   // 並び替えは開いたときの選択だけで決め、選ぶたびに行が動かないようにする
   const [initialSelected] = useState(selected);
   const [photo, setPhoto] = useState<File | null>(null);
@@ -35,7 +72,8 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
   const items = useLoad(() => api.items(), `look-form-items-${itemsVersion}`);
   const { busy, error, setError, run } = useBusy();
 
-  const toggleSeason = (season: Season) => setSeasons((list) => (list.includes(season) ? list.filter((s) => s !== season) : [...list, season]));
+  const toggleSeason = (season: Season) =>
+    form.setValue((prev) => ({ ...prev, seasons: prev.seasons.includes(season) ? prev.seasons.filter((s) => s !== season) : [...prev.seasons, season] }));
   const toggleItem = (id: string) => setSelected((list) => (list.includes(id) ? list.filter((i) => i !== id) : [...list, id]));
 
   async function submit(event: FormEvent) {
@@ -46,6 +84,7 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
     if (selected.length > LIMITS.itemsPerLook) return setError(`アイテムは ${LIMITS.itemsPerLook} 点までにする`);
     const url = sourceUrl.trim();
     if (url && !/^https?:\/\//.test(url)) return setError("URL は http:// か https:// で始める");
+    if (note.trim().length > LIMITS.note) return setError(`着方のメモは ${LIMITS.note} 文字までにする`);
 
     await run(async () => {
       if (editing) {
@@ -56,6 +95,7 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
           sourceUrl: url || null,
           itemIds: selected,
           tags,
+          note: note.trim() || null,
         });
         notifyDataChanged();
         showToast("コーデを直した");
@@ -71,6 +111,7 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
       });
       const image = photo ? await resizeImage(photo) : null;
       const { id } = await api.createLook({ title: title.trim(), seasons, itemIds, tags });
+      form.clear();
       let message = "コーデを登録した";
       if (image) {
         try {
@@ -99,14 +140,20 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
     );
   }
 
-  const choices = sortForChoice(items.data?.items ?? [], initialSelected);
+  const allChoices = sortForChoice(items.data?.items ?? [], initialSelected);
+  const choices = allChoices.filter((item) => matchItem(item, query));
   return (
     <form onSubmit={submit} noValidate>
       <h2>{editing ? "コーデを直す" : "自分で組む"}</h2>
-      {editing ? null : <p className="lead">写真が無ければ、選んだアイテムを並べた絵が表紙になる。</p>}
+      {form.restored ? <RestoredNote onReset={form.reset} disabled={busy} /> : null}
+      {editing ? null : base ? (
+        <p className="lead">「{base.title}」のアイテムを選んである。入れ替えて、名前を付ける。</p>
+      ) : (
+        <p className="lead">写真が無ければ、選んだアイテムを並べた絵が表紙になる。</p>
+      )}
       <label className="field">
         <span>名前（必須）</span>
-        <input type="text" value={title} maxLength={LIMITS.title} placeholder="例：黒シャツ × グレーデニム" onChange={(e) => setTitle(e.target.value)} />
+        <input type="text" value={title} maxLength={LIMITS.title} placeholder="例：黒シャツ × グレーデニム" onChange={(e) => form.patch({ title: e.target.value })} />
       </label>
       <div className="field">
         <span>季節（1 つ以上）</span>
@@ -129,14 +176,23 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
             <span>元の投稿の URL</span>
             <input type="url" inputMode="url" autoCapitalize="none" value={sourceUrl} maxLength={LIMITS.url} onChange={(e) => setSourceUrl(e.target.value)} />
           </label>
+          <label className="field">
+            <span>着方のメモ</span>
+            <textarea value={note} maxLength={LIMITS.note} rows={2} placeholder="例：シャツは前だけ入れる。袖は 2 回まくる" onChange={(e) => setNote(e.target.value)} />
+          </label>
         </>
       ) : null}
       <div className="field">
         <span>
           アイテム（1 つ以上）　{selected.length} 点を選択中
         </span>
+        {items.data && allChoices.length > 0 ? (
+          <SearchBox value={query} onChange={setQuery} label="アイテムを探す" placeholder="ブランド・名前・色で探す" className="in-form" />
+        ) : null}
         {items.data ? (
-          choices.length > 0 ? (
+          allChoices.length === 0 ? (
+            <p className="field-note">登録済みのアイテムがまだ無い</p>
+          ) : choices.length > 0 ? (
             <div className="choose">
               {choices.map((item) => (
                 <label key={item.id}>
@@ -159,7 +215,7 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
               ))}
             </div>
           ) : (
-            <p className="field-note">登録済みのアイテムがまだ無い</p>
+            <p className="field-note">「{query.trim()}」に合うアイテムは見つからない</p>
           )
         ) : (
           <StatusMessage loading={items.loading} error={items.error} onRetry={items.reload} />
@@ -178,7 +234,15 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
         {error}
       </p>
       <div className="actions">
-        <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            form.clear();
+            onCancel();
+          }}
+          disabled={busy}
+        >
           やめる
         </button>
         <button type="submit" className="btn primary" disabled={busy}>

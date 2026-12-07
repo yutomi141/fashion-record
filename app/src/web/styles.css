@@ -110,13 +110,36 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 .filters button { color: var(--ink-3); padding: 4px 0; }
 .filters button[aria-pressed="true"] { color: var(--ink); font-weight: 700; box-shadow: 0 1.5px 0 var(--ink); }
 /* 写真／アイテムの切り替え（GlassTabs）。並びの右端に置く */
-.view-switch { margin-left: auto; flex: 0 0 auto; }
 /* タグの絞り込み。「すべて／揃った／あと1点」と同じ調子で、多いときは横に流す（画面全体は横に動かない） */
 .tag-filters { display: flex; gap: 16px; overflow-x: auto; padding: 6px var(--pad) 2px; font-size: 13px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .tag-filters::-webkit-scrollbar { display: none; }
 .tag-filters button { flex: 0 0 auto; white-space: nowrap; color: var(--ink-3); padding: 4px 0; }
 .tag-filters button small { font-size: 11px; margin-left: 3px; }
 .tag-filters button[aria-pressed="true"] { color: var(--ink); font-weight: 700; box-shadow: 0 1.5px 0 var(--ink); }
+
+/* ── 言葉で探す欄（SearchBox） ── */
+/* 灰の丸い欄。左に虫めがね、言葉があれば右に × を出す。押すと白くなり、縁が主役の色になる */
+.search-box { position: relative; flex: 1 1 120px; min-width: 0; }
+.search-box input {
+  width: 100%; height: 34px; padding: 0 32px 0 31px; border: 1px solid var(--rule); border-radius: 99px; font-size: 16px; color: var(--ink);
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.6' fill='none' stroke='%238992a3' stroke-width='1.6'/%3E%3Cpath d='M10.5 10.5l3.2 3.2' stroke='%238992a3' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") 11px center / 14px no-repeat;
+  -webkit-appearance: none; appearance: none; transition: border-color 0.2s, background-color 0.2s;
+}
+.search-box input::placeholder { color: var(--ink-3); }
+.search-box input::-webkit-search-cancel-button, .search-box input::-webkit-search-decoration { -webkit-appearance: none; display: none; }
+.search-box input:focus { outline: none; border-color: var(--indigo); background-color: var(--ground); }
+.search-box.filled input { background-color: var(--ground); }
+.search-clear { position: absolute; right: 3px; top: 50%; width: 28px; height: 28px; margin-top: -14px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); font-size: 17px; line-height: 1; animation: pop-in 0.3s var(--spring); transition: transform 0.2s var(--ease-out), background-color 0.15s; }
+.search-clear:active { transform: scale(0.82); background: var(--surface-2); transition-duration: 0.1s; }
+/* コーデの一覧: 絞り込みの右に置く。言葉が入ると絞り込みを隠して横いっぱいにする */
+.home-toolbar .filters { flex: 0 0 auto; }
+.home-toolbar.searching .home-search { flex-basis: 100%; }
+.search-count { padding: 10px var(--pad) 0; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+/* アイテムの一覧: 所有の切り替えの右に置く */
+.items-search { flex: 1 1 110px; }
+/* 選ぶ画面（自分で組む・代用・アイテムを足す）の中の欄 */
+.search-box.in-form, .search-box.in-sheet { margin: 6px 0 8px; }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.8); } to { opacity: 1; transform: none; } }
 
 /* ── コーデ一覧（2列・比率は全部 4:5） ── */
 .looks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; padding: 14px var(--pad) 0; }
@@ -126,6 +149,8 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 .look-photo .complete { position: absolute; left: 0; bottom: 0; background: var(--indigo); color: var(--on-indigo); font-weight: 700; font-size: 11px; padding: 3px 9px; border-top-right-radius: var(--photo-radius); }
 .no-image { display: grid; place-items: center; width: 100%; height: 100%; color: var(--ink-3); font-size: 11px; background: var(--surface); }
 .look-title { font-weight: 700; font-size: 14px; line-height: 1.4; padding-top: 8px; }
+/* あと 1 点のコーデで足りない服。1 行に収め、はみ出たら … にする */
+.look-missing { margin-top: 2px; font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .look-sub { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--ink-2); font-size: 12px; }
 .meter { display: inline-flex; gap: 3px; }
 .meter i { width: 10px; height: 4px; background: var(--surface-2); }
@@ -186,6 +211,8 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 .proposal { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
 .proposal-title { font-weight: 700; font-size: 16px; line-height: 1.4; }
 .actions { display: flex; gap: 8px; margin-top: 12px; }
+/* ボタンが 4 つ並んでも、文字を 1 行に収める（「切り抜く」が折れないように） */
+.actions .btn { white-space: nowrap; padding-inline: 8px; }
 .btn { flex: 1; padding: 11px 14px; border-radius: var(--photo-radius); font-weight: 700; font-size: 13px; background: var(--surface); }
 .btn.primary { background: var(--indigo); color: var(--on-indigo); }
 .btn.small { flex: 0 0 auto; padding: 7px 12px; font-size: 12px; }
@@ -214,6 +241,10 @@ nav.tabs .add { flex: 0 0 46px; width: 46px; height: 46px; padding: 0; border-ra
 .field { display: block; margin-top: 12px; min-width: 0; }
 .field > span { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
 .field input[type="text"], .field input[type="number"], .field input[type="url"], .field select { width: 100%; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--photo-radius); background: var(--ground); font-size: 16px; }
+.field textarea { display: block; width: 100%; min-height: 64px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--photo-radius); background: var(--ground); font: inherit; font-size: 16px; line-height: 1.5; color: inherit; resize: vertical; }
+/* 書きかけを戻したときの知らせ。灰の帯に小さく出し、右の「消す」で初めの状態に戻す */
+.restored-note { display: flex; align-items: baseline; gap: 10px; margin-top: 8px; padding: 7px 12px; background: var(--surface); border-radius: var(--photo-radius); font-size: 12px; color: var(--ink-2); animation: pop-in 0.35s var(--spring); transform-origin: left center; }
+.restored-note .link.quiet { margin-left: auto; padding: 0; }
 .field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .field-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -265,6 +296,18 @@ nav.tabs .add { flex: 0 0 46px; width: 46px; height: 46px; padding: 0; border-ra
 .photo-viewer-note { font-size: 12px; color: var(--ink-3); text-align: center; }
 @keyframes photo-viewer-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
 .sheet-top h3 { font-size: 16px; line-height: 1.4; }
+/* 着た回数・商品ページ・元の投稿。名前の下に小さく並べる */
+.item-wear { margin-top: 2px; font-size: 12px; color: var(--ink-3); }
+.item-wear.worn-yet { color: var(--ink-2); }
+.item-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 2px; }
+.item-links .link.quiet { margin-left: 0; }
+.source-posts { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.source-posts > span { font-size: 11px; color: var(--ink-3); }
+.source-posts .link { text-align: left; overflow-wrap: anywhere; }
+/* メモ（アイテムのサイズ感・コーデの着方）。灰の地に、書いたまま改行も出す */
+.note-box { margin-top: 12px; padding: 9px 12px; background: var(--surface); border-radius: var(--photo-radius); }
+.note-box > span { display: block; font-size: 11px; color: var(--ink-3); }
+.note-box > p { font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sheet-top .status { margin-top: 10px; }
 .used { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
 .used a { flex: 0 0 92px; font-size: 11px; color: var(--ink-2); line-height: 1.4; }
@@ -389,6 +432,34 @@ img.cropped.contain { object-fit: contain; }
 .worn figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; font-size: 11px; color: var(--ink-3); margin-top: 3px; }
 .worn figcaption .link.quiet { margin-left: 0; font-size: 11px; }
 .detail-actions { margin-top: 28px; }
+/* 削除は短いので幅を取らせず、残りを「コーデを直す」「これを元に組む」で分ける */
+.detail-actions .btn.danger { flex: 0 0 auto; }
+/* 着た回数と「今日着た」。押すと札が紺に塗られ、ばねで弾んで戻る */
+.wear-line { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.wear-stat { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: 12px; color: var(--ink-3); }
+/* 「着た n 回」。押すと着た日の一覧を開く。点線の下線で押せることを示す */
+.wear-count { color: var(--ink-2); font-size: 12px; text-align: left; padding: 3px 0; border-bottom: 1px dashed var(--ink-3); transition: transform 0.15s var(--ease-out); transform-origin: left center; }
+.wear-count:active { transform: scale(0.95); }
+/* 着た日の一覧のシート */
+.wear-list { list-style: none; margin-top: 10px; border-top: 1px solid var(--rule); }
+.wear-list li { display: flex; align-items: baseline; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--rule); }
+.wear-date { font-weight: 700; font-size: 14px; flex: 0 0 auto; }
+.wear-meta { flex: 1; min-width: 0; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+.wear-list .link.quiet { margin-left: 0; padding: 4px 0; }
+.wear-btn { flex: 0 0 auto; padding: 7px 16px; border-radius: 99px; box-shadow: inset 0 0 0 1.5px var(--indigo); color: var(--indigo); font-weight: 700; font-size: 13px; transition: transform 0.22s var(--ease-out), background-color 0.3s, color 0.3s; }
+.wear-btn:active:not(:disabled) { transform: scale(0.92); transition-duration: 0.1s; }
+.wear-btn:disabled { opacity: 0.55; cursor: default; }
+.wear-btn.logged { background: var(--indigo); color: var(--on-indigo); animation: wear-pop 0.5s var(--spring); }
+@keyframes wear-pop { 0% { transform: scale(0.9); } 45% { transform: scale(1.08); } 100% { transform: scale(1); } }
+/* 着た写真の日付。文字の上に透明の日付の入力を重ねる（押すと端末の日付の選び方が開く） */
+.worn-date { position: relative; display: inline-block; min-width: 0; padding: 2px 0; color: var(--ink-2); border-bottom: 1px dashed var(--ink-3); cursor: pointer; white-space: nowrap; transition: transform 0.15s var(--ease-out); }
+.worn-date:active { transform: scale(0.93); }
+.worn-date.disabled { opacity: 0.55; cursor: default; }
+.worn-date input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+.worn-date-actions { display: flex; gap: 12px; margin-top: 2px; animation: pop-in 0.3s var(--spring); transform-origin: left center; }
+.worn-date-actions .link { font-size: 11px; padding: 4px 0; }
+.worn-date-actions .link.quiet { margin-left: 0; }
+.worn-hint { margin: -4px 0 10px; }
 
 /* ── 切り抜きを直す ── */
 .crop-stage { margin-top: 12px; display: grid; place-items: center; background: var(--surface); border-radius: var(--photo-radius); padding: 8px; }
@@ -401,8 +472,11 @@ img.cropped.contain { object-fit: contain; }
 
 /* ── アイテム ── */
 .page-head { display: flex; align-items: flex-end; gap: 12px; }
-.page-head .tally { color: var(--ink-3); font-size: 12px; padding-bottom: 5px; }
+.page-head h1 { white-space: nowrap; }
+.page-head .tally { min-width: 0; color: var(--ink-3); font-size: 12px; padding-bottom: 5px; }
+/* 右寄せは最初のボタンだけ。2 つ並ぶときは詰めて置く */
 .page-head .btn { margin-left: auto; }
+.page-head .btn + .btn { margin-left: -4px; }
 .cat-block { padding: 22px var(--pad) 0; }
 .cat-head { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; border-bottom: 1px solid var(--rule); padding: 4px 0 6px; }
 .cat-head h2 { font-size: 15px; font-weight: 700; }
@@ -416,6 +490,14 @@ img.cropped.contain { object-fit: contain; }
 .closet .nm { font-size: 12px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .closet .use { font-size: 11px; color: var(--ink-3); }
 .closet .use b { color: var(--indigo); margin-right: 6px; }
+/* 複数選んで削除する状態。選んだものに印を付け、選んでいないものは少し薄くする */
+.closet .thumb-wrap { position: relative; }
+.closet.selecting button[aria-pressed="false"] .thumb { opacity: 0.55; }
+.closet .check { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--ground); background: rgba(22, 26, 34, 0.25); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); }
+.closet button[aria-pressed="true"] .check { background: var(--indigo) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat; }
+/* 選んでいるあいだは、下のタブの上に削除の帯を重ねる */
+.select-bar { position: fixed; left: 12px; right: 12px; bottom: var(--nav-gap); max-width: calc(430px - 24px); margin: 0 auto; z-index: 25; display: flex; align-items: center; gap: 12px; height: var(--nav-h); padding: 0 8px 0 18px; border-radius: 99px; background: var(--nav-bg); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 4px 18px rgba(22, 26, 34, 0.14); font-size: 13px; font-weight: 700; }
+.select-bar .btn { flex: 0 0 auto; width: auto; margin-left: auto; padding: 10px 24px; border-radius: 99px; }
 
 /* ── 未整理と登録案（第 5 段） ── */
 .page-note.counts { color: var(--ink-3); }
@@ -458,3 +540,42 @@ img.cropped.contain { object-fit: contain; }
 .info-shot img, .info-shot .no-image { width: 56px; height: 100px; object-fit: cover; border-radius: 6px; }
 .info-shot-text { font-size: 12px; color: var(--ink-2); margin: 0 0 4px; }
 .info-shot .link.quiet { margin-left: 0; font-size: 12px; padding: 4px 0; }
+
+/* 未整理: 写真の追加と「貼り付け」を 1 行に並べる */
+.upload-row { display: flex; gap: 8px; margin: 14px var(--pad) 0; }
+.upload-row .upload { flex: 1; margin: 0; }
+.upload { transition: transform 0.2s var(--ease-out); }
+.upload:active:not(.busy) { transform: scale(0.97); transition-duration: 0.1s; }
+.paste-btn { flex: 0 0 auto; padding: 0 16px; border-radius: var(--photo-radius); background: var(--surface); font-weight: 700; font-size: 13px; transition: transform 0.2s var(--ease-out); }
+.paste-btn:active:not(:disabled) { transform: scale(0.94); transition-duration: 0.1s; }
+.paste-btn:disabled { opacity: 0.55; cursor: default; }
+/* AI の破棄のおすすめ。赤くせず、灰の地に左の線だけで控えめに出す */
+.suggest-banner { margin-top: 8px; padding: 10px 12px; background: var(--surface); border-left: 3px solid var(--ink-3); border-radius: var(--photo-radius); }
+.suggest-title { font-size: 12px; font-weight: 700; }
+.suggest-note { margin-top: 2px; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.suggest-actions { display: flex; gap: 8px; margin-top: 8px; }
+/* 2 枚をまとめる: 写真を 3 列に並べ、押した順に 1・2 の印を付ける */
+.merge-guide { margin: 16px var(--pad) 0; }
+.merge-step { font-weight: 700; font-size: 14px; }
+.merge-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 8px; margin-top: 12px; }
+.merge-tile { min-width: 0; text-align: left; }
+.merge-tile:disabled { opacity: 0.35; cursor: default; }
+.merge-shot { position: relative; display: block; aspect-ratio: 9 / 16; overflow: hidden; border-radius: var(--photo-radius); background: var(--surface); box-shadow: 0 0 0 0 var(--indigo); transition: transform 0.22s var(--ease-out), box-shadow 0.2s; }
+.merge-shot img { width: 100%; height: 100%; object-fit: cover; }
+.merge-tile:active:not(:disabled) .merge-shot { transform: scale(0.95); transition-duration: 0.1s; }
+.merge-tile[aria-pressed="true"] .merge-shot { box-shadow: 0 0 0 2.5px var(--indigo); }
+.merge-badge { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--indigo); color: var(--on-indigo); font-weight: 800; font-size: 13px; animation: pop-in 0.35s var(--spring); }
+.merge-caption { display: block; margin-top: 4px; font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.merge-tile[aria-pressed="true"] .merge-caption { color: var(--indigo); font-weight: 700; }
+.merge-bar .btn { flex: 0 0 auto; }
+.merge-bar .btn + .btn { margin-left: 0; }
+
+/* ── ボタン全体の押した手応え ── */
+.btn { transition: transform 0.2s var(--ease-out), opacity 0.2s; }
+.btn:active:not(:disabled) { transform: scale(0.96); transition-duration: 0.1s; }
+
+/* 「視差効果を減らす」設定では、上で足した押したときの縮みも止める */
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled), .search-clear:active, .wear-count:active, .wear-btn:active:not(:disabled), .worn-date:active, .upload:active:not(.busy),
+  .paste-btn:active:not(:disabled), .merge-tile:active:not(:disabled) .merge-shot { transform: none; }
+}

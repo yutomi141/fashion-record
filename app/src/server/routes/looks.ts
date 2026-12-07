@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { jstDate } from "../../shared/dates";
-import { LOOK_FILTERS, type LogWearResponse, type LookSearchResponse, type LooksResponse, type OkResponse, SEASONS, type WornPhoto } from "../../shared/domain";
+import { LOOK_FILTERS, type LogWearResponse, type LookSearchResponse, type LookWearsResponse, type LooksResponse, type OkResponse, SEASONS, type WornPhoto } from "../../shared/domain";
 import { notFound } from "../errors";
 import { parseQuery, readForm, readJson, readOptionalJson } from "../http";
 import { LookQueries } from "../queries/lookQueries";
+import { WearQueries } from "../queries/wearQueries";
 import { LookService } from "../services/lookService";
 import { WearService } from "../services/wearService";
 import { WornPhotoService } from "../services/wornPhotoService";
@@ -115,6 +116,17 @@ lookRoutes.put("/:id/worn/:photoId", async (c) => {
 });
 
 // ── 着た記録 ──
+// このコーデを着た記録の一覧（新しい日から順）。コーデが無ければ 404
+lookRoutes.get("/:id/wears", async (c) => {
+  const id = c.req.param("id");
+  const [look, wears] = await Promise.all([
+    c.env.DB.prepare("SELECT 1 AS found FROM looks WHERE id = ?1").bind(id).first(),
+    new WearQueries(c.env.DB).forLook(id),
+  ]);
+  if (!look) throw notFound("コーデ");
+  return c.json({ wears } satisfies LookWearsResponse);
+});
+
 // このコーデを着た日を記録する（{ wornOn? }。省くと日本時間の今日）。同じ日の記録があれば、そこへ足す
 lookRoutes.post("/:id/wears", async (c) => {
   const { wornOn } = parseWith(logWearSchema, await readOptionalJson(c.req.raw));

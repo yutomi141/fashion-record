@@ -136,8 +136,8 @@ export type Item = {
   note: string | null;
 };
 
-// 「服を並べた絵」を組み立てるのに使う、アイテムの一部の項目
-export type PieceItem = Pick<Item, "id" | "category" | "name" | "imageUrl" | "crop" | "owned">;
+// 「服を並べた絵」を組み立てるのに使う、アイテムの一部の項目。brand は、あと1点のコーデで足りない服の名前に使う
+export type PieceItem = Pick<Item, "id" | "category" | "brand" | "name" | "imageUrl" | "crop" | "owned">;
 // 枠 1 つ分の絵の材料。代用があれば代用の画像を使う（「手持ちのどれか」の枠は、お手本の画像のまま）。
 // anyOwned は「手持ちのどれか」の印。あと1点のコーデで、どの枠が足りないかを見分けるのに使う
 export type SlotPiece = { item: PieceItem; substitute: PieceItem | null; anyOwned: boolean };
@@ -297,6 +297,10 @@ export type WearItem = { id: string; category: Category; brand: string | null; n
 export type LogWearResponse = { wearId: string; alreadyLogged: boolean; items: WearItem[] };
 // 着た記録の追加（本人）。wornOn を省くと日本時間の今日
 export type LogWearInput = { wornOn?: string };
+// コーデの着た記録 1 回分。actor は記録した側（本人か AI）、itemIds は着たアイテム
+export type LookWear = { id: string; wornOn: string; actor: "owner" | "agent"; note: string | null; itemIds: string[] };
+// コーデの着た記録の一覧。新しい日から順
+export type LookWearsResponse = { wears: LookWear[] };
 
 export type ApiKeySummary = { id: string; name: string; createdAt: string; revokedAt: string | null };
 export type GrantSummary = { id: string; name: string; redirectUri: string | null; createdAt: string };

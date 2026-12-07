@@ -19,21 +19,11 @@ export function Meter({ total, filled }: { total: number; filled: number }) {
   );
 }
 
-// コーデの表紙（4:5）。写真があれば切り抜き範囲を当てて出し、無ければ服を並べた絵にする。
-// view が "items" のときは、写真があっても服を並べた絵にする
-export function LookCover({
-  look,
-  view = "photo",
-  children,
-}: {
-  look: Pick<LookSummary, "imageUrl" | "title" | "crop" | "pieces">;
-  view?: "photo" | "items";
-  children?: ReactNode;
-}) {
-  const usePhoto = view === "photo" && look.imageUrl !== null;
+// コーデの表紙（4:5）。写真があれば切り抜き範囲を当てて出し、無ければ服を並べた絵にする
+export function LookCover({ look, children }: { look: Pick<LookSummary, "imageUrl" | "title" | "crop" | "pieces">; children?: ReactNode }) {
   return (
     <div className="look-photo">
-      {usePhoto && look.imageUrl ? (
+      {look.imageUrl ? (
         <CroppedImage src={look.imageUrl} crop={look.crop} fit="cover" alt={look.title} />
       ) : (
         <Flatlay pieces={look.pieces} title={look.title} />
@@ -66,6 +56,18 @@ export const itemPlain = (item: Pick<Item, "brand" | "name">): string => [item.b
 
 export function itemSpec(item: Pick<Item, "color" | "size" | "price">): string {
   return [item.color, item.size ? `${item.size}サイズ` : null, item.price === null ? null : yen(item.price)].filter(Boolean).join("・");
+}
+
+// 書きかけを戻したときの小さな知らせ。「消す」で初めの状態に戻す
+export function RestoredNote({ onReset, disabled }: { onReset: () => void; disabled?: boolean }) {
+  return (
+    <p className="restored-note" role="status">
+      書きかけを戻した
+      <button type="button" className="link quiet" onClick={onReset} disabled={disabled}>
+        消す
+      </button>
+    </p>
+  );
 }
 
 export function StatusMessage({ loading, error, onRetry }: { loading: boolean; error: string | null; onRetry: () => void }) {

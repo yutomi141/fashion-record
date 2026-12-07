@@ -5,6 +5,7 @@ import { ItemName, ItemThumb, LookCover, OWN_FLIP_MS, StatusMessage, itemSpec } 
 import { PhotoViewer } from "../components/PhotoViewer";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
+import { wearText } from "../lib/format";
 import { notifyDataChanged, showToast, useBusy, useChangePulse, useDataVersion, useLoad } from "../lib/hooks";
 import { ItemForm } from "./ItemForm";
 
@@ -21,7 +22,41 @@ function usedRole(look: LookSummary, itemId: string): string {
   return asSubstitute ? "代用で着る" : "お手本";
 }
 
-function ItemDetailBody({ item, onEdit, onCrop, onClose }: { item: ItemDetail; onEdit: () => void; onCrop: () => void; onClose: () => void }) {
+// 元の投稿へのリンク。1 件なら「元の投稿を開く」、複数ならコーデの名前ごとに 1 つずつ
+function SourcePostLinks({ posts }: { posts: ItemDetail["sourcePosts"] }) {
+  if (posts.length === 0) return null;
+  if (posts.length === 1) {
+    return (
+      <a className="link" href={posts[0]?.sourceUrl} target="_blank" rel="noreferrer noopener">
+        元の投稿を開く
+      </a>
+    );
+  }
+  return (
+    <div className="source-posts">
+      <span>元の投稿</span>
+      {posts.map((post) => (
+        <a key={post.lookId} className="link" href={post.sourceUrl} target="_blank" rel="noreferrer noopener">
+          {post.title}
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function ItemDetailBody({
+  item,
+  onEdit,
+  onEditUrl,
+  onCrop,
+  onClose,
+}: {
+  item: ItemDetail;
+  onEdit: () => void;
+  onEditUrl: () => void;
+  onCrop: () => void;
+  onClose: () => void;
+}) {
   const { busy, error, run } = useBusy();
   const flip = useChangePulse(item.owned, OWN_FLIP_MS);
   const [zoomed, setZoomed] = useState(false);
@@ -88,11 +123,19 @@ function ItemDetailBody({ item, onEdit, onCrop, onClose }: { item: ItemDetail; o
             <ItemName item={item} />
           </h3>
           <div className="item-spec">{itemSpec(item)}</div>
-          {item.productUrl ? (
-            <a className="link" href={item.productUrl} target="_blank" rel="noreferrer noopener">
-              商品ページを開く
-            </a>
-          ) : null}
+          <div className={`item-wear ${item.wearCount > 0 ? "worn-yet" : ""}`}>{wearText(item)}</div>
+          <div className="item-links">
+            {item.productUrl ? (
+              <a className="link" href={item.productUrl} target="_blank" rel="noreferrer noopener">
+                商品ページを開く
+              </a>
+            ) : (
+              <button type="button" className="link quiet" onClick={onEditUrl} disabled={busy}>
+                商品ページを登録する
+              </button>
+            )}
+            <SourcePostLinks posts={item.sourcePosts} />
+          </div>
           <div>
             <button type="button" className={`status ${item.owned ? "own" : ""} ${flip ? "flip" : ""}`} aria-pressed={item.owned} onClick={toggleOwned} disabled={busy}>
               {item.owned ? "所有" : "気になる"}
@@ -100,6 +143,12 @@ function ItemDetailBody({ item, onEdit, onCrop, onClose }: { item: ItemDetail; o
           </div>
         </div>
       </div>
+      {item.note ? (
+        <div className="note-box">
+          <span>メモ</span>
+          <p>{item.note}</p>
+        </div>
+      ) : null}
       <div className="section-label">使っているコーデ {item.looks.length}</div>
       {item.looks.length > 0 ? (
         <div className="used">
@@ -146,7 +195,8 @@ function ItemDetailBody({ item, onEdit, onCrop, onClose }: { item: ItemDetail; o
 export function ItemSheet({ itemId, onClose }: { itemId: string | null; onClose: () => void }) {
   const version = useDataVersion();
   // 詳細・直す・切り抜く のどれを出しているか
-  const [view, setView] = useState<"detail" | "edit" | "crop">("detail");
+  // editUrl は、商品ページの URL の欄に入力の印を置いて開く「直す」
+  const [view, setView] = useState<"detail" | "edit" | "editUrl" | "crop">("detail");
   const loaded = useLoad(() => (itemId ? api.item(itemId) : Promise.resolve(null)), `${itemId ?? ""}:${version}`);
   const close = () => {
     setView("detail");
@@ -158,8 +208,8 @@ export function ItemSheet({ itemId, onClose }: { itemId: string | null; onClose:
   return (
     <Sheet open={itemId !== null} onClose={close} label="アイテムの詳細">
       {item ? (
-        view === "edit" ? (
-          <ItemForm mode={{ kind: "edit", item }} onCancel={back} onDone={back} />
+        view === "edit" || view === "editUrl" ? (
+          <ItemForm mode={{ kind: "edit", item }} onCancel={back} onDone={back} focusField={view === "editUrl" ? "productUrl" : undefined} />
         ) : view === "crop" && item.imageUrl ? (
           <CropEditor
             src={item.imageUrl}
@@ -173,7 +223,7 @@ export function ItemSheet({ itemId, onClose }: { itemId: string | null; onClose:
             }}
           />
         ) : (
-          <ItemDetailBody item={item} onEdit={() => setView("edit")} onCrop={() => setView("crop")} onClose={close} />
+          <ItemDetailBody item={item} onEdit={() => setView("edit")} onEditUrl={() => setView("editUrl")} onCrop={() => setView("crop")} onClose={close} />
         )
       ) : (
         <StatusMessage loading={loaded.loading} error={loaded.error} onRetry={loaded.reload} />

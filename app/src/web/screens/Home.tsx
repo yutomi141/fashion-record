@@ -1,18 +1,61 @@
-import { useEffect, useState } from "react";
-import { DEFAULT_LOOK_FILTER, LOOK_FILTERS, LOOK_FILTER_LABEL, type LookFilter, type LookSummary, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
+import { useEffect, useRef, useState } from "react";
+import { DEFAULT_LOOK_FILTER, LOOK_FILTERS, LOOK_FILTER_LABEL, type LookFilter, type LookSearchResponse, type LookSummary, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
 import { tagKey } from "../../shared/tags";
 import { GlassTabs } from "../components/liquid-glass/glass-tabs";
-import { LookCover, Meter, StatusMessage } from "../components/parts";
+import { LookCover, Meter, StatusMessage, itemPlain } from "../components/parts";
+import { SearchBox } from "../components/SearchBox";
 import { api } from "../lib/api";
 import { openLookWithCover } from "../lib/coverTransition";
-import { useDataVersion, useLoad } from "../lib/hooks";
+import { type Loaded, useDataVersion, useDebounced, useLoad } from "../lib/hooks";
 import { currentSeason } from "../lib/season";
 
-type CoverView = "photo" | "items";
-const VIEWS: [CoverView, string][] = [
-  ["photo", "写真"],
-  ["items", "アイテム"],
-];
+// 一覧の状態（季節・絞り込み・タグ・検索の言葉・流した位置）。コーデを開いて戻ったときに戻す。
+// 画面を移ると一覧は作り直されるので、タブを閉じるまでの間だけ端末に残す
+const LIST_STATE_KEY = "fukulog.homeList";
+type ListState = { season: Season; filter: LookFilter; tag: string | null; query: string; scrollY: number };
+
+// コーデの検索の言葉の上限（サーバーと同じ）と、打ち終わるのを待つ時間
+const SEARCH_QUERY_MAX = 40;
+const SEARCH_DEBOUNCE_MS = 250;
+// サーバーが一度に返す検索の結果の上限。これに届いたら「以上」と書く
+const SEARCH_RESULT_CAP = 50;
+
+function loadListState(): ListState {
+  const fallback: ListState = { season: currentSeason(), filter: DEFAULT_LOOK_FILTER, tag: null, query: "", scrollY: 0 };
+  try {
+    const raw: unknown = JSON.parse(sessionStorage.getItem(LIST_STATE_KEY) ?? "null");
+    if (!raw || typeof raw !== "object") return fallback;
+    const saved = raw as Partial<Record<keyof ListState, unknown>>;
+    return {
+      season: SEASONS.find((s) => s === saved.season) ?? fallback.season,
+      filter: LOOK_FILTERS.find((f) => f === saved.filter) ?? fallback.filter,
+      tag: typeof saved.tag === "string" ? saved.tag : null,
+      query: typeof saved.query === "string" ? saved.query.slice(0, SEARCH_QUERY_MAX) : "",
+      scrollY: typeof saved.scrollY === "number" && saved.scrollY > 0 ? saved.scrollY : 0,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveListState(state: ListState): void {
+  try {
+    sessionStorage.setItem(LIST_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // 残せない端末では、戻ったときに最初の状態になるだけ
+  }
+}
+
+// 一覧の画面（#/）を出しているか。コーデへ移った直後の scroll（上へ戻す動き）を、一覧の位置として残さないために見る
+const onHomeRoute = (): boolean => ["", "#", "#/"].includes(location.hash);
+
+// あと 1 点のコーデで、足りない枠のアイテム（所有でなく、代用も「手持ちのどれか」も無い枠）。ブランドを前に置く
+function missingPiece(look: LookSummary): string | null {
+  if (look.total - look.filled !== 1) return null;
+  const piece = look.pieces.find((p) => !p.item.owned && p.substitute === null && !p.anyOwned);
+  return piece ? itemPlain(piece.item) : null;
+}
+
 // 見出しの季節の絵（public/seasons）。今の季節の絵だけ先に読み、ほかは開いたあとに読んでおく
 const seasonArtUrl = (season: Season): string => `/seasons/${season}.webp`;
 
@@ -31,26 +74,10 @@ function usePreloadSeasonArt(): void {
   }, []);
 }
 
-// 表示の切り替えは端末に覚えておく（覚えられなくても動く）
-const VIEW_STORAGE_KEY = "fukulog.coverView";
-
-function loadView(): CoverView {
-  try {
-    return localStorage.getItem(VIEW_STORAGE_KEY) === "items" ? "items" : "photo";
-  } catch {
-    return "photo";
-  }
-}
-function saveView(view: CoverView): void {
-  try {
-    localStorage.setItem(VIEW_STORAGE_KEY, view);
-  } catch {
-    // 保存できない端末では、開いているあいだだけ覚える
-  }
-}
-
-function LookCard({ look, view }: { look: LookSummary; view: CoverView }) {
+// 表紙は、投稿の写真があれば写真、無ければ（自分で組んだコーデ）服を並べた絵
+function LookCard({ look }: { look: LookSummary }) {
   const rest = look.total - look.filled;
+  const missing = missingPiece(look);
   const href = `#/look/${encodeURIComponent(look.id)}`;
   return (
     <a
@@ -62,31 +89,103 @@ function LookCard({ look, view }: { look: LookSummary; view: CoverView }) {
         if (openLookWithCover(href, event.currentTarget.querySelector<HTMLElement>(".look-photo"))) event.preventDefault();
       }}
     >
-      <LookCover look={look} view={view}>
+      <LookCover look={look}>
         {rest === 0 && look.total > 0 ? <span className="complete">フルセット</span> : null}
       </LookCover>
       <div className="look-title">{look.title}</div>
+      {missing ? <div className="look-missing">あと 1 点：{missing}</div> : null}
       <div className="look-sub">
         <Meter total={look.total} filled={look.filled} />
         <span>
           {look.filled}/{look.total}
         </span>
-        {rest > 0 && look.filled > 0 ? <span>あと{rest}点</span> : null}
+        {rest > 0 && look.filled > 0 && !missing ? <span>あと{rest}点</span> : null}
       </div>
     </a>
   );
 }
 
+// 季節をまたいでコーデを探した結果
+function SearchResults({ query, result }: { query: string; result: Loaded<LookSearchResponse | null> }) {
+  const { data, error, loading, reload } = result;
+  const looks = data?.looks ?? [];
+  return (
+    <>
+      <p className="search-count" role="status">
+        {data ? `「${query}」${looks.length >= SEARCH_RESULT_CAP ? `${SEARCH_RESULT_CAP} 件以上` : `${looks.length} 件`}` : loading ? "探している" : ""}
+      </p>
+      <StatusMessage loading={false} error={error} onRetry={reload} />
+      {data && looks.length > 0 ? (
+        <section className={`looks ${loading ? "refreshing" : ""}`}>
+          {looks.map((look) => (
+            <LookCard key={look.id} look={look} />
+          ))}
+        </section>
+      ) : null}
+      {data && looks.length === 0 && !loading ? <p className="empty">見つからない</p> : null}
+    </>
+  );
+}
+
 export function Home() {
-  const [season, setSeason] = useState<Season>(currentSeason);
-  const [filter, setFilter] = useState<LookFilter>(DEFAULT_LOOK_FILTER);
+  // 開いたときに、前に見ていた一覧の状態を戻す
+  const [initial] = useState(loadListState);
+  const [season, setSeason] = useState<Season>(initial.season);
+  const [filter, setFilter] = useState<LookFilter>(initial.filter);
   // タグの絞り込み。同じタグをもう一度押すと解除する
-  const [tag, setTag] = useState<string | null>(null);
-  const [view, setView] = useState<CoverView>(loadView);
+  const [tag, setTag] = useState<string | null>(initial.tag);
+  // 季節をまたぐ検索の言葉。入っているあいだは、季節の一覧の代わりに検索の結果を出す
+  const [query, setQuery] = useState(initial.query);
+  const searchQuery = useDebounced(query.trim(), SEARCH_DEBOUNCE_MS);
+  const searching = query.trim() !== "";
   const version = useDataVersion();
   usePreloadSeasonArt();
   // 絞り込みはサーバーで行う
   const { data, error, loading, reload } = useLoad(() => api.looks(season, filter, tag), `${season}:${filter}:${tag ?? ""}:${version}`);
+  // 検索はサーバーで行う（打ち終わるのを待ってから送る）
+  const search = useLoad(() => (searchQuery ? api.searchLooks(searchQuery) : Promise.resolve(null)), `search:${searchQuery}:${version}`);
+
+  // 流した位置を覚える。戻すのは、一覧のデータが届いて高さが決まってから 1 回だけ
+  const scrollRef = useRef(initial.scrollY);
+  const pendingScroll = useRef<number | null>(initial.scrollY > 0 ? initial.scrollY : null);
+  const stateRef = useRef({ season, filter, tag, query });
+  stateRef.current = { season, filter, tag, query };
+  useEffect(() => saveListState({ season, filter, tag, query, scrollY: scrollRef.current }), [season, filter, tag, query]);
+  useEffect(() => {
+    let frame = 0;
+    const onScroll = () => {
+      if (!onHomeRoute() || pendingScroll.current !== null) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        scrollRef.current = window.scrollY;
+        saveListState({ ...stateRef.current, scrollY: scrollRef.current });
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+  // 読み込めなかったときも待つのをやめる（流した位置を覚え直せるように）
+  const listReady = searching ? search.data !== null || search.error !== null : data !== null || error !== null;
+  useEffect(() => {
+    const target = pendingScroll.current;
+    if (target === null || !listReady) return;
+    // 描き終わってから戻す（検索の結果は、届くまで少し待つ）
+    const frame = requestAnimationFrame(() => {
+      pendingScroll.current = null;
+      window.scrollTo(0, target);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [listReady]);
+
+  const changeSeason = (s: Season) => {
+    setSeason(s);
+    setFilter(DEFAULT_LOOK_FILTER);
+    setTag(null);
+    setQuery("");
+  };
   const looks = data?.looks ?? [];
   const tagSelected = (label: string) => tag !== null && tagKey(tag) === tagKey(label);
   // 選んでいるタグが一覧から消えた場合（コーデを直してタグを外したときなど）も、解除できるよう末尾に残す
@@ -120,6 +219,7 @@ export function Home() {
           if (!(event.target instanceof Element) || !event.target.closest('[role="radio"]')) return;
           setFilter(DEFAULT_LOOK_FILTER);
           setTag(null);
+          setQuery("");
         }}
       >
       <GlassTabs
@@ -128,11 +228,7 @@ export function Home() {
         className="season-tabs"
         highlightClassName="bg-[var(--ground)] shadow-sm"
         value={season}
-        onValueChange={(s) => {
-          setSeason(s);
-          setFilter(DEFAULT_LOOK_FILTER);
-          setTag(null);
-        }}
+        onValueChange={changeSeason}
         options={SEASONS.map((s) => ({
           value: s,
           label: (
@@ -144,27 +240,35 @@ export function Home() {
         }))}
       />
       </div>
-      <div className="toolbar">
-        <div className="filters">
-          {LOOK_FILTERS.map((key) => (
-            <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
-              {LOOK_FILTER_LABEL[key]}
-            </button>
-          ))}
-        </div>
-        <GlassTabs
-          aria-label="表紙の表示"
-          size="sm"
-          className="view-switch"
-          highlightClassName="bg-[var(--ground)] shadow-sm"
-          value={view}
-          onValueChange={(key) => {
-            setView(key);
-            saveView(key);
-          }}
-          options={VIEWS.map(([key, label]) => ({ value: key, label }))}
-        />
+      {/* 検索の言葉があるあいだは絞り込みを隠し、検索の欄を横いっぱいにする */}
+      <div className={`toolbar home-toolbar ${searching ? "searching" : ""}`}>
+        {searching ? null : (
+          <div className="filters">
+            {LOOK_FILTERS.map((key) => (
+              <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                {LOOK_FILTER_LABEL[key]}
+              </button>
+            ))}
+          </div>
+        )}
+        <SearchBox value={query} onChange={setQuery} label="コーデを探す（季節をまたぐ）" placeholder="探す" maxLength={SEARCH_QUERY_MAX} className="home-search" />
       </div>
+      {searching ? (
+        searchQuery !== "" ? (
+          <SearchResults query={searchQuery} result={search} />
+        ) : (
+          <p className="search-count">探している</p>
+        )
+      ) : (
+        seasonList()
+      )}
+    </>
+  );
+
+  // 季節の一覧（タグの絞り込み・コーデの並び・空のときの案内）
+  function seasonList() {
+    return (
+      <>
       {seasonTags.length > 0 ? (
         <div className="tag-filters" role="group" aria-label="タグで絞り込む">
           {seasonTags.map((entry) => (
@@ -184,7 +288,7 @@ export function Home() {
       {data && looks.length > 0 ? (
         <section className={`looks ${loading ? "refreshing" : ""}`}>
           {looks.map((look) => (
-            <LookCard key={look.id} look={look} view={view} />
+            <LookCard key={look.id} look={look} />
           ))}
         </section>
       ) : null}
@@ -203,6 +307,7 @@ export function Home() {
           ) : null}
         </p>
       ) : null}
-    </>
-  );
+      </>
+    );
+  }
 }

@@ -1,12 +1,17 @@
 import { useState } from "react";
-import { CATEGORIES, CATEGORY_LABEL, type ItemSummary, LIMITS, type LookDetail as LookDetailData, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
+import { isCalendarDate, jstDate } from "../../shared/dates";
+import { CATEGORIES, CATEGORY_LABEL, type ItemSummary, LIMITS, type LookDetail as LookDetailData, type LookWear, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
 import { CropEditor } from "../components/CropEditor";
 import { GlassButton } from "../components/liquid-glass/glass-button";
 import { ItemName, ItemThumb, LookCover, Meter, OWN_FLIP_MS, StatusMessage, itemPlain, itemSpec } from "../components/parts";
+import { SearchBox } from "../components/SearchBox";
 import { Sheet } from "../components/Sheet";
 import { api, errorText } from "../lib/api";
+import { shortDate, wearText } from "../lib/format";
 import { notifyDataChanged, showToast, today, useBusy, useChangePulse, useDataVersion, useLoad } from "../lib/hooks";
+import { matchItem } from "../lib/itemSearch";
 import { resizeImage } from "../lib/resizeImage";
+import { currentSeason } from "../lib/season";
 import { ItemForm } from "./ItemForm";
 import { ItemSheet } from "./ItemSheet";
 import { LookForm } from "./LookForm";
@@ -15,6 +20,8 @@ import { LookForm } from "./LookForm";
 const OWN_PHOTO_PREFIX = "/img/looks/";
 // コーデが揃った瞬間の、揃い具合の表示の小さな祝いの長さ（styles.css の .own-line.celebrate と合わせる）
 const CELEBRATE_MS = 900;
+// 「今日着た」を押したあとの、ボタンの小さな弾みの長さ（styles.css の .wear-btn.logged と合わせる）
+const WEAR_POP_MS = 500;
 
 // notice は、代用を選ぶシートの上に出す知らせ（追加した服を代用にできなかった理由）
 // add は「アイテムを足す」のシート（notice は、登録した服を足せなかった理由）、addNew はそこから服を登録する画面
@@ -25,6 +32,8 @@ type SheetState =
   | { kind: "add"; notice?: string }
   | { kind: "addNew" }
   | { kind: "edit" }
+  | { kind: "compose" }
+  | { kind: "wears" }
   | { kind: "crop" };
 
 // 枠 1 つ分の行。所有の切り替え・代用を選ぶシートを開く・代用の解除・コーデから外す。
@@ -128,10 +137,12 @@ function SubstitutePicker({
   const version = useDataVersion();
   const candidates = useLoad(() => api.items({ category: slot.item.category }), `sub:${slot.id}:${version}`);
   const { busy, error, run } = useBusy();
+  const [query, setQuery] = useState("");
   // お手本そのものと、いま代用にしているアイテムは候補に出さない（選び直すときに同じものを選ばせない）
   const others = (candidates.data?.items ?? []).filter((item) => item.id !== slot.item.id && item.id !== slot.substitute?.id);
-  const owned = others.filter((item) => item.owned);
-  const wanted = others.filter((item) => !item.owned);
+  const found = others.filter((item) => matchItem(item, query));
+  const owned = found.filter((item) => item.owned);
+  const wanted = found.filter((item) => !item.owned);
   const label = CATEGORY_LABEL[slot.item.category];
 
   const pickAnyOwned = () =>
@@ -179,6 +190,8 @@ function SubstitutePicker({
       )}
       {candidates.data ? (
         <>
+          {others.length > 0 ? <SearchBox value={query} onChange={setQuery} label={`${label}を探す`} placeholder="ブランド・名前・色で探す" className="in-sheet" /> : null}
+          {others.length > 0 && found.length === 0 ? <p className="field-note">「{query.trim()}」に合う{label}は見つからない</p> : null}
           {owned.map((item) => (
             <button type="button" className="pick" key={item.id} onClick={() => pick(item)} disabled={busy}>
               <ItemThumb item={item} />
@@ -248,8 +261,10 @@ function AddItemPicker({
   const version = useDataVersion();
   const candidates = useLoad(() => api.items(), `add:${look.id}:${version}`);
   const { busy, error, run } = useBusy();
+  const [query, setQuery] = useState("");
   const inLook = new Set(look.slots.flatMap((slot) => [slot.item.id, ...(slot.substitute ? [slot.substitute.id] : [])]));
-  const others = (candidates.data?.items ?? []).filter((item) => !inLook.has(item.id));
+  const addable = (candidates.data?.items ?? []).filter((item) => !inLook.has(item.id));
+  const others = addable.filter((item) => matchItem(item, query));
   const groups = CATEGORIES.map((category) => ({
     category,
     items: others.filter((item) => item.category === category).sort((a, b) => Number(b.owned) - Number(a.owned)),
@@ -277,8 +292,13 @@ function AddItemPicker({
         </p>
       ) : null}
       {full ? <p className="field-note">アイテムは {LIMITS.itemsPerLook} 点までなので、これ以上は足せない。</p> : null}
+      {candidates.data && addable.length > 0 ? (
+        <SearchBox value={query} onChange={setQuery} label="足す服を探す" placeholder="ブランド・名前・色で探す" className="in-sheet" />
+      ) : null}
       {candidates.data ? (
-        groups.length > 0 ? (
+        addable.length > 0 && groups.length === 0 ? (
+          <p className="field-note">「{query.trim()}」に合う服は見つからない</p>
+        ) : groups.length > 0 ? (
           groups.map((group) => (
             <div key={group.category}>
               <div className="section-label">{CATEGORY_LABEL[group.category]}</div>
@@ -316,9 +336,65 @@ function AddItemPicker({
   );
 }
 
-// 着た写真。追加（端末の今日の日付を付ける）・表示・削除
+// 着た写真の日付の欄。日付の文字の上に透明の日付の入力を重ね、押すと端末の日付の選び方が開く
+function WornDateInput({ value, max, disabled, onChange }: { value: string; max: string; disabled: boolean; onChange: (value: string) => void }) {
+  return (
+    <label className={`worn-date ${disabled ? "disabled" : ""}`}>
+      <span>{value ? shortDate(value) : "日付なし"}</span>
+      <input
+        type="date"
+        value={value}
+        max={max}
+        disabled={disabled}
+        aria-label="着た日"
+        onChange={(e) => onChange(e.target.value)}
+        onClick={(e) => {
+          // パソコンのブラウザでは、押しただけでは選ぶ画面が開かないので開く（開けない場合は入力のまま）
+          const input = e.currentTarget;
+          if (typeof input.showPicker !== "function") return;
+          try {
+            input.showPicker();
+          } catch {
+            // 開けなくても、キーボードで入れられる
+          }
+        }}
+      />
+    </label>
+  );
+}
+
+// 着た写真の日付を確かめる。空は「日付を外す」。誤りがあれば、その文を返す
+function checkWornDate(value: string, todayJst: string): string | null {
+  if (value === "") return null;
+  if (!isCalendarDate(value)) return "日付が正しくない";
+  if (value > todayJst) return "未来の日付にはできない";
+  return null;
+}
+
+// 着た写真。追加（端末の今日の日付を付ける）・表示・日付の変更・削除
 function WornPhotos({ lookId, photos }: { lookId: string; photos: WornPhoto[] }) {
-  const { busy, error, run } = useBusy();
+  const { busy, error, setError, run } = useBusy();
+  // 日付を変えかけている写真（写真の ID → 入力中の日付）。「保存」で送る
+  const [dateDrafts, setDateDrafts] = useState<Record<string, string>>({});
+  const todayJst = jstDate(new Date());
+
+  const dropDraft = (photoId: string) =>
+    setDateDrafts((drafts) => {
+      const { [photoId]: _dropped, ...rest } = drafts;
+      return rest;
+    });
+  const saveDate = (photo: WornPhoto) => {
+    const value = dateDrafts[photo.id];
+    if (value === undefined) return;
+    const problem = checkWornDate(value, todayJst);
+    if (problem) return setError(problem);
+    void run(async () => {
+      await api.setWornDate(lookId, photo.id, value === "" ? null : value);
+      dropDraft(photo.id);
+      notifyDataChanged();
+      showToast(value === "" ? "写真の日付を外した" : `写真の日付を${shortDate(value)}にした`);
+    }, "日付を直せなかった");
+  };
 
   const add = (file: File | null) => {
     if (!file) return;
@@ -343,19 +419,42 @@ function WornPhotos({ lookId, photos }: { lookId: string; photos: WornPhoto[] })
       <div className="section-label">着た写真 {photos.length > 0 ? photos.length : ""}</div>
       {photos.length > 0 ? (
         <div className="worn">
-          {photos.map((photo) => (
-            <figure key={photo.id}>
-              <img src={photo.imageUrl} alt="着た写真" loading="lazy" />
-              <figcaption>
-                <span>{photo.wornOn ?? "日付なし"}</span>
-                <button type="button" className="link quiet" onClick={() => remove(photo)} disabled={busy}>
-                  削除
-                </button>
-              </figcaption>
-            </figure>
-          ))}
+          {photos.map((photo) => {
+            const draft = dateDrafts[photo.id];
+            const dirty = draft !== undefined && draft !== (photo.wornOn ?? "");
+            return (
+              <figure key={photo.id}>
+                <img src={photo.imageUrl} alt="着た写真" loading="lazy" />
+                <figcaption>
+                  <WornDateInput
+                    value={draft ?? photo.wornOn ?? ""}
+                    max={todayJst}
+                    disabled={busy}
+                    onChange={(value) => {
+                      setError("");
+                      setDateDrafts((drafts) => ({ ...drafts, [photo.id]: value }));
+                    }}
+                  />
+                  <button type="button" className="link quiet" onClick={() => remove(photo)} disabled={busy}>
+                    削除
+                  </button>
+                </figcaption>
+                {dirty ? (
+                  <div className="worn-date-actions">
+                    <button type="button" className="link" onClick={() => saveDate(photo)} disabled={busy}>
+                      保存
+                    </button>
+                    <button type="button" className="link quiet" onClick={() => dropDraft(photo.id)} disabled={busy}>
+                      戻す
+                    </button>
+                  </div>
+                ) : null}
+              </figure>
+            );
+          })}
         </div>
       ) : null}
+      {photos.length > 0 ? <p className="field-note worn-hint">日付を押すと、着た日を直せる。</p> : null}
       <label className={`quiet-box ${busy ? "busy" : ""}`}>
         {busy ? "送信中" : "＋ 着た写真を追加する"}
         <small>任意。お手本と並べて見られる</small>
@@ -376,6 +475,56 @@ function WornPhotos({ lookId, photos }: { lookId: string; photos: WornPhoto[] })
   );
 }
 
+// 着た日の一覧（新しい日から順）。1 日ずつ「消す」で記録を消せる
+function WearList({ lookId, onClose }: { lookId: string; onClose: () => void }) {
+  const version = useDataVersion();
+  const wears = useLoad(() => api.lookWears(lookId), `wears:${lookId}:${version}`);
+  const { busy, error, run } = useBusy();
+  const list = wears.data?.wears ?? [];
+
+  const remove = (wear: LookWear) => {
+    if (!window.confirm(`${shortDate(wear.wornOn)}に着た記録を消す？元に戻せない。`)) return;
+    void run(async () => {
+      await api.deleteWear(wear.id);
+      notifyDataChanged();
+      showToast(`${shortDate(wear.wornOn)}の記録を消した`);
+    }, "消せなかった");
+  };
+
+  return (
+    <div>
+      <h2>着た日</h2>
+      {wears.data ? (
+        list.length > 0 ? (
+          <ul className="wear-list">
+            {list.map((wear) => (
+              <li key={wear.id}>
+                <span className="wear-date">{shortDate(wear.wornOn)}</span>
+                <span className="wear-meta">{[wear.actor === "agent" ? "AI が記録" : null, wear.note].filter(Boolean).join("・")}</span>
+                <button type="button" className="link quiet" onClick={() => remove(wear)} disabled={busy}>
+                  消す
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="field-note">着た記録は無い</p>
+        )
+      ) : (
+        <StatusMessage loading={wears.loading} error={wears.error} onRetry={wears.reload} />
+      )}
+      <p className="error" role="alert">
+        {error}
+      </p>
+      <div className="actions">
+        <button type="button" className="btn" onClick={onClose} disabled={busy}>
+          閉じる
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function LookBody({ look }: { look: LookDetailData }) {
   const [sheet, setSheet] = useState<SheetState>({ kind: "none" });
   const [itemId, setItemId] = useState<string | null>(null);
@@ -385,6 +534,20 @@ function LookBody({ look }: { look: LookDetailData }) {
   const ownPhoto = look.imageUrl?.startsWith(OWN_PHOTO_PREFIX) ?? false;
   // 揃っていなかったコーデが揃った瞬間だけ祝う（開いたときに揃っているコーデでは動かさない）
   const celebrate = useChangePulse(rest === 0 && look.total > 0, CELEBRATE_MS, (complete) => complete);
+  // 「今日着た」を押した回数（ボタンを弾ませる切っ掛け）
+  const [wearTick, setWearTick] = useState(0);
+  const wearPop = useChangePulse(wearTick, WEAR_POP_MS);
+
+  // 記録の取り消しは、「着た n 回」から開く着た日の一覧で行う（消す道を 1 つにする）
+  const logToday = () =>
+    run(async () => {
+      const result = await api.logWear(look.id, jstDate(new Date()));
+      setWearTick((n) => n + 1);
+      notifyDataChanged();
+      showToast(result.alreadyLogged ? "今日の分はもう記録してある" : "今日着たと記録した");
+    }, "記録できなかった");
+  // 「これを元に組む」で選んでおくアイテム。枠ごとに、代用があれば代用、無ければお手本
+  const baseItemIds = [...new Set(look.slots.map((slot) => slot.substitute?.id ?? slot.item.id))];
 
   const toggleOwned = (slot: Slot) =>
     run(async () => {
@@ -520,6 +683,26 @@ function LookBody({ look }: { look: LookDetailData }) {
             ))}
           </ul>
         ) : null}
+        <div className="wear-line">
+          <div className="wear-stat">
+            {look.wearCount > 0 ? (
+              <button type="button" className="wear-count" onClick={() => setSheet({ kind: "wears" })} aria-label={`${wearText(look)}。着た日の一覧を開く`}>
+                {wearText(look)}
+              </button>
+            ) : (
+              <span>{wearText(look)}</span>
+            )}
+          </div>
+          <button type="button" className={`wear-btn ${wearPop ? "logged" : ""}`} onClick={() => void logToday()} disabled={busy}>
+            今日着た
+          </button>
+        </div>
+        {look.note ? (
+          <div className="note-box">
+            <span>着方メモ</span>
+            <p>{look.note}</p>
+          </div>
+        ) : null}
         <div className={`own-line ${celebrate ? "celebrate" : ""}`}>
           <div className="own-num">
             {look.filled}
@@ -561,6 +744,9 @@ function LookBody({ look }: { look: LookDetailData }) {
           <button type="button" className="btn" onClick={() => setSheet({ kind: "edit" })} disabled={busy}>
             コーデを直す
           </button>
+          <button type="button" className="btn" onClick={() => setSheet({ kind: "compose" })} disabled={busy}>
+            これを元に組む
+          </button>
           <button type="button" className="btn danger" onClick={remove} disabled={busy}>
             削除
           </button>
@@ -592,6 +778,21 @@ function LookBody({ look }: { look: LookDetailData }) {
           <ItemForm mode={{ kind: "create" }} quietDone onCancel={() => setSheet({ kind: "add" })} onDone={(id) => addRegistered(id)} />
         ) : null}
         {sheet.kind === "edit" ? <LookForm mode={{ kind: "edit", look }} onCancel={closeSheet} onDone={closeSheet} /> : null}
+        {sheet.kind === "wears" ? <WearList lookId={look.id} onClose={closeSheet} /> : null}
+        {sheet.kind === "compose" ? (
+          <LookForm
+            mode={{
+              kind: "create",
+              season: look.seasons[0] ?? currentSeason(),
+              base: { lookId: look.id, title: look.title, itemIds: baseItemIds, seasons: look.seasons },
+            }}
+            onCancel={closeSheet}
+            onDone={(id) => {
+              closeSheet();
+              location.hash = `#/look/${encodeURIComponent(id)}`;
+            }}
+          />
+        ) : null}
         {sheet.kind === "crop" && look.imageUrl ? (
           <CropEditor
             src={look.imageUrl}

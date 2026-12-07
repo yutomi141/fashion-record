@@ -149,7 +149,7 @@ const SLOT_SELECT = `
   JOIN items i ON i.id = sl.item_id
   LEFT JOIN items s ON s.id = sl.substitute_item_id`;
 
-const toPieceItem = ({ id, category, name, imageUrl: url, crop, owned }: Item): PieceItem => ({ id, category, name, imageUrl: url, crop, owned });
+const toPieceItem = ({ id, category, brand, name, imageUrl: url, crop, owned }: Item): PieceItem => ({ id, category, brand, name, imageUrl: url, crop, owned });
 const toPiece = (slot: Pick<Slot, "item" | "substitute" | "anyOwned">): SlotPiece => ({
   item: toPieceItem(slot.item),
   substitute: slot.substitute ? toPieceItem(slot.substitute) : null,

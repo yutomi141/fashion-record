@@ -12,6 +12,7 @@ import type {
   LogWearResponse,
   LookDetail,
   LookSearchResponse,
+  LookWearsResponse,
   LookFilter,
   LookUpdateInput,
   LooksResponse,
@@ -95,6 +96,8 @@ export const api = {
   // このコーデを着た日を記録する。wornOn を省くと日本時間の今日。同じ日の記録があれば、そこへ足す
   logWear: (lookId: string, wornOn?: string) =>
     request<LogWearResponse>(`/api/looks/${enc(lookId)}/wears`, sendJson("POST", wornOn === undefined ? {} : { wornOn })),
+  // このコーデを着た記録の一覧（新しい日から順）
+  lookWears: (lookId: string) => request<LookWearsResponse>(`/api/looks/${enc(lookId)}/wears`, { cache: "no-store" }),
   deleteWear: (wearId: string) => request<OkResponse>(`/api/wears/${enc(wearId)}`, del),
 
   items: (filter: { category?: Category; ownership?: OwnershipFilter } = {}) => {

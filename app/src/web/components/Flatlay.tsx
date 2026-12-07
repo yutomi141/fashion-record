@@ -13,7 +13,7 @@ export function Flatlay({ pieces, title }: { pieces: SlotPiece[]; title: string 
       {placements.map((p) => (
         <div
           key={p.key}
-          className={`flat-piece ${p.behind ? "behind" : ""}`}
+          className="flat-piece"
           // 位置は計算した値なので、ここだけインラインで渡す
           style={{ left: `${p.x}%`, top: `${p.y}%`, width: `${p.w}%`, height: `${p.h}%`, zIndex: p.z }}
         >

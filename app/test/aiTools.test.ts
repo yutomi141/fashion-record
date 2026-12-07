@@ -15,6 +15,7 @@ import type {
   LookDetail,
   LookDraftPayload,
   LookSearchResponse,
+  LookWearsResponse,
   LooksResponse,
 } from "../src/shared/domain";
 
@@ -461,6 +462,8 @@ describe("着た記録", () => {
     // 一覧の絵の材料で、「手持ちのどれか」の枠が分かる
     const { looks } = await getJson<LooksResponse>("/api/looks?season=winter");
     expect(looks[0]?.pieces.map((p) => p.anyOwned)).toEqual([false, false, true, false]);
+    // 絵の材料にはブランドも入る（あと1点のコーデで、足りない服の名前に使う）
+    expect(looks[0]?.pieces[0]?.item).toMatchObject({ id: ownedTop, brand: null, name: "持っているニット" });
   });
 
   it("同じ日の同じコーデは 1 つの記録にまとめ、別の日は別に数える。日付を省くと今日", async () => {
@@ -557,6 +560,28 @@ describe("着た記録", () => {
     expect((await json("DELETE", `/api/wears/${kept.wearId}`)).status).toBe(200);
     expect(await count("wear_items")).toBe(0);
     expect(itemOnly.wearId).toBeTruthy();
+  });
+
+  it("コーデの着た記録の一覧を新しい日から返し、消した記録は出さない。無いコーデは 404", async () => {
+    const top = await createItem({ owned: true });
+    const wanted = await createItem({ category: "pants", name: "持っていないデニム" });
+    const lookId = await createLook([top, wanted]);
+    const other = await createLook([top]);
+    const older = (await (await json("POST", `/api/looks/${lookId}/wears`, { wornOn: daysAgo(7) })).json()) as LogWearResponse;
+    await tool("log_wear", { date: daysAgo(2), lookId, note: "雨" });
+    await json("POST", `/api/looks/${other}/wears`, { wornOn: daysAgo(1) });
+
+    const res = await json("GET", `/api/looks/${lookId}/wears`);
+    expect(res.status).toBe(200);
+    const { wears } = (await res.json()) as LookWearsResponse;
+    expect(wears.map((w) => w.wornOn)).toEqual([daysAgo(2), daysAgo(7)]);
+    expect(wears[0]).toMatchObject({ actor: "agent", note: "雨", itemIds: [top] });
+    expect(wears[1]).toEqual({ id: older.wearId, wornOn: daysAgo(7), actor: "owner", note: null, itemIds: [top] });
+
+    expect((await json("DELETE", `/api/wears/${older.wearId}`)).status).toBe(200);
+    expect((await getJson<LookWearsResponse>(`/api/looks/${lookId}/wears`)).wears.map((w) => w.wornOn)).toEqual([daysAgo(2)]);
+    expect(await getJson<LookWearsResponse>(`/api/looks/${await createLook([top])}/wears`)).toEqual({ wears: [] });
+    expect((await json("GET", "/api/looks/no-such/wears")).status).toBe(404);
   });
 
   it("search_wears は期間・アイテム・コーデで絞り込み、新しい日から返す。期間の誤りは断る", async () => {
