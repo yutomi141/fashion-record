@@ -3,6 +3,7 @@ import { LIMITS } from "../../shared/domain";
 import { StatusMessage } from "../components/parts";
 import { api } from "../lib/api";
 import { useLoad } from "../lib/hooks";
+import { BackupSection } from "./BackupSection";
 
 const COPIED_MS = 1600;
 const day = (iso: string) => iso.slice(0, 10);
@@ -128,6 +129,7 @@ export function Settings() {
           </p>
         </>
       ) : null}
+      <BackupSection />
     </>
   );
 }

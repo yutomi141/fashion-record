@@ -1,9 +1,10 @@
 import { Hono } from "hono";
-import type { ConnectionsResponse } from "../shared/domain";
+import { type ConnectionsResponse, IMAGE_KEY } from "../shared/domain";
 import { OWNER_ID, ownerGuard } from "./access";
 import { AppError, notFound } from "./errors";
 import { readForm, readJson } from "./http";
 import { AUTHORIZE_PATH, MCP_PATH, authorizeRoutes, publicOrigin } from "./oauth";
+import { backupRoutes } from "./routes/backup";
 import { itemRoutes } from "./routes/items";
 import { lookRoutes } from "./routes/looks";
 import { slotRoutes } from "./routes/slots";
@@ -14,8 +15,6 @@ import { InboxService } from "./services/inboxService";
 import { SHARED_IMAGE_PATH, usableSecret, verifySharedImage } from "./services/sharedImageUrl";
 import { draftPayloadSchema, firstIssue } from "./validation";
 
-// 配信する画像のキーは、このサーバーが付けた形だけを通す
-const IMAGE_KEY = /^(inbox|looks|items|worn)\/[0-9a-f-]{36}$/;
 const IMAGE_CACHE = "private, max-age=86400";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -111,6 +110,8 @@ app.route("/api/looks", lookRoutes);
 app.route("/api/items", itemRoutes);
 app.route("/api/slots", slotRoutes);
 app.route("/api/tags", tagRoutes);
+// ── 書き出しと復元 ──
+app.route("/api/backup", backupRoutes);
 
 // ── 画像 ──
 app.get("/img/:kind/:id", async (c) => {

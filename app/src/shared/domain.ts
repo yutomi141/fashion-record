@@ -207,6 +207,9 @@ export type ConnectionsResponse = { mcpUrl: string; keys: ApiKeySummary[]; grant
 export const IMAGE_PREFIX = { inbox: "inbox", look: "looks", item: "items", worn: "worn" } as const;
 export type ImagePrefix = (typeof IMAGE_PREFIX)[keyof typeof IMAGE_PREFIX];
 
+// このサーバーが付ける画像のキーの形（<接頭辞>/<uuid>）。配信と復元は、この形のキーだけを通す
+export const IMAGE_KEY = /^(inbox|looks|items|worn)\/[0-9a-f-]{36}$/;
+
 export const imageUrl = (key: string | null | undefined): string | null => (key ? `/img/${key}` : null);
 
 // 取り込んだ商品画像のキーの形（items/<uuid>）

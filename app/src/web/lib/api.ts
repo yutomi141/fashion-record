@@ -20,6 +20,7 @@ import type {
   Season,
   TagsResponse,
 } from "../../shared/domain";
+import type { BackupData, BackupStatus, RestoreCheckResponse, RestoreResponse } from "../../shared/backup";
 
 const FALLBACK_ERROR = "通信に失敗した。電波の状態を確かめて、もう一度試す";
 
@@ -110,6 +111,27 @@ export const api = {
   createKey: (name: string) => request<ApiKeySummary & { key: string }>("/api/keys", sendJson("POST", { name })),
   revokeKey: (id: string) => request<{ ok: true }>(`/api/keys/${enc(id)}`, del),
   revokeGrant: (id: string) => request<{ ok: true }>(`/api/grants/${enc(id)}`, del),
+
+  // 書き出しと復元
+  backupData: (signal?: AbortSignal) => request<BackupData>("/api/backup", { signal, cache: "no-store" }),
+  backupStatus: () => request<BackupStatus>("/api/backup/status", { cache: "no-store" }),
+  restoreCheck: (data: BackupData, signal?: AbortSignal) => request<RestoreCheckResponse>("/api/backup/check", { ...sendJson("POST", data), signal }),
+  // 画像のキー（<接頭辞>/<uuid>）の / はそのまま道の区切りにする
+  restoreImage: (key: string, image: Blob, signal?: AbortSignal) =>
+    request<OkResponse>(`/api/backup/images/${key.split("/").map(enc).join("/")}`, { ...sendImage("PUT", image), signal }),
+  restore: (backup: BackupData, confirm: string | null) => request<RestoreResponse>("/api/backup/restore", sendJson("POST", { backup, confirm })),
 };
+
+// 画像 1 枚を取る（書き出し用）。本人確認のクッキーで /img/* から取る
+export async function fetchImageBlob(key: string, signal?: AbortSignal): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`/img/${key.split("/").map(enc).join("/")}`, { signal });
+  } catch {
+    throw new Error(FALLBACK_ERROR);
+  }
+  if (!res.ok) throw new Error(`画像（${key}）を取得できなかった。もう一度書き出す`);
+  return res.blob();
+}
 
 export const errorText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
