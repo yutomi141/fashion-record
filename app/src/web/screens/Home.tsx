@@ -45,7 +45,7 @@ function LookCard({ look, view }: { look: LookSummary; view: CoverView }) {
       }}
     >
       <LookCover look={look} view={view}>
-        {rest === 0 && look.total > 0 ? <span className="complete">揃った</span> : null}
+        {rest === 0 && look.total > 0 ? <span className="complete">着られる</span> : null}
       </LookCover>
       <div className="look-title">{look.title}</div>
       <div className="look-sub">

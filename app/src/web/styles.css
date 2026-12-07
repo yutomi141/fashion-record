@@ -60,7 +60,8 @@
   img { display: block; max-width: 100%; }
   :focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
 }
-html { background: var(--ground); -webkit-text-size-adjust: 100%; }
+/* 端まで流したあとに、さらに引っ張って余白が見える動きを止める */
+html { background: var(--ground); -webkit-text-size-adjust: 100%; overscroll-behavior-y: none; }
 body {
   font-family: var(--font);
   color: var(--ink);
@@ -175,6 +176,8 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 nav.tabs { position: fixed; left: 12px; right: 12px; bottom: var(--nav-gap); max-width: calc(430px - 24px); margin: 0 auto; z-index: 20; view-transition-name: tabs; }
 /* ガラスを描く前と描けない端末では、部品が半透明の白とぼかしで代わりに見せる */
 nav.tabs .tabs-glass { position: relative; display: flex; align-items: center; height: var(--nav-h); padding: 0 6px; border-radius: 99px; }
+/* ガラスの最初の描画が済むまでは、後ろの文字がタブの名前と重ならないよう、白を濃くしてぼかす */
+nav.tabs .tabs-glass:not([data-glass-ready]) { background: var(--nav-bg); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
 nav.tabs a { flex: 1; text-align: center; font-size: 13px; font-weight: 700; color: var(--ink-2); line-height: 1.3; transition: color 0.2s; }
 nav.tabs a[aria-current="page"] { color: var(--ink); }
 nav.tabs a .badge { display: block; font-size: 11px; color: var(--indigo); }

@@ -356,7 +356,7 @@ const searchLooks = defineTool({
   name: "search_looks",
   description:
     "コーデを、季節・揃い具合・名前の一部・タグで探す（例:「冬であと 1 点のコーデは？」）。条件はすべて任意。" +
-    "揃い具合は all（すべて）・complete（揃った: すべての枠が所有か代用）・oneLeft（あと 1 点）。" +
+    "揃い具合は all（すべて）・complete（着られる: すべての枠が所有か代用）・oneLeft（あと 1 点）。" +
     `${TAG_NOTE}tag は 1 つだけ指定でき、全角半角・大文字小文字の違いは区別しない。` +
     "各コーデのタグと、枠ごとのお手本のアイテム（所有かどうか）と代用のアイテムを返す。" +
     `新しい順に、既定で ${LOOK_SEARCH_DEFAULT} 件、最大 ${LOOK_SEARCH_MAX} 件まで返す。`,

@@ -190,13 +190,13 @@ export type ApiError = { error: string };
 export type OkResponse = { ok: true };
 export type CreatedResponse = { id: string };
 
-// コーデの一覧の絞り込み（すべて／揃った／あと1点）
-export const LOOK_FILTERS = ["all", "complete", "oneLeft"] as const;
+// コーデの一覧の絞り込み（着られる／あと1点／すべて）。並びは画面に出す順。「着られる」は、すべての枠が所有か代用のコーデ
+export const LOOK_FILTERS = ["complete", "oneLeft", "all"] as const;
 export type LookFilter = (typeof LOOK_FILTERS)[number];
-export const LOOK_FILTER_LABEL: Record<LookFilter, string> = { all: "すべて", complete: "揃った", oneLeft: "あと1点" };
+export const LOOK_FILTER_LABEL: Record<LookFilter, string> = { all: "すべて", complete: "着られる", oneLeft: "あと1点" };
 
-// アイテムの一覧の絞り込み（すべて／所有／気になる）
-export const OWNERSHIP_FILTERS = ["all", "owned", "wanted"] as const;
+// アイテムの一覧の絞り込み（所有／気になる／すべて）。並びは画面に出す順
+export const OWNERSHIP_FILTERS = ["owned", "wanted", "all"] as const;
 export type OwnershipFilter = (typeof OWNERSHIP_FILTERS)[number];
 export const OWNERSHIP_FILTER_LABEL: Record<OwnershipFilter, string> = { all: "すべて", owned: "所有", wanted: "気になる" };
 

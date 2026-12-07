@@ -15,7 +15,7 @@ export function PhotoToInbox() {
     if (files.length === 0 || busy) return;
     setNotice([]);
     const { done, failures } = await uploadToInbox(files, setProgress);
-    const lines = done > 0 ? [`${done} 枚を未整理に入れた。Claude か Muse に「未整理を片付けて」と頼むと、アイテムの登録案を作る。`] : [];
+    const lines = done > 0 ? [`${done} 枚を未整理に入れた。AI に「未整理を片付けて」と頼むと、アイテムの登録案を作る。`] : [];
     setNotice([...lines, ...failures]);
     // 下のタブの未整理の枚数と、未整理の画面を新しくする
     if (done > 0) notifyDataChanged();

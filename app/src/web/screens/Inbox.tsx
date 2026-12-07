@@ -356,7 +356,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
         <h1>未整理</h1>
       </header>
       <p className="page-note">
-        スクショや服の写真を入れておく場所。AI（Claude・Muse）に「未整理を片付けて」と頼むと、登録案（コーデか、アイテムだけ）を作る。登録は内容を確かめてから自分で行う。
+        スクショや服の写真を入れておく場所。AI に「未整理を片付けて」と頼むと、登録案（コーデか、アイテムだけ）を作る。登録は内容を確かめてから自分で行う。
       </p>
       {data ? (
         <p className="page-note counts">{COUNTED.map((status) => `${INBOX_STATUS_LABEL[status]} ${counts[status]}`).join("・")}</p>

@@ -72,13 +72,13 @@ export function Settings() {
         <>
           <section className="section">
             <h2>AI から接続するアドレス</h2>
-            <p>Claude や Muse に、このアドレスを MCP サーバーとして登録する。</p>
+            <p>このアドレスを MCP サーバーとして登録する。</p>
             <CopyBox text={data.mcpUrl} label="アドレス" />
           </section>
 
           <section className="section">
             <h2>API キー</h2>
-            <p>Muse のように、キーで接続する AI に渡す。キーは発行したときに 1 回だけ表示される。</p>
+            <p>キーで接続する AI に渡す。キーは発行したときに 1 回だけ表示される。</p>
             {newKey ? (
               <div className="new-key" role="status">
                 <p>「{newKey.name}」のキー。この画面を離れると、もう表示できない。</p>
