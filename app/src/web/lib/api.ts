@@ -100,7 +100,10 @@ export const api = {
   removeItemImage: (id: string) => request<OkResponse>(`/api/items/${enc(id)}/image`, del),
 
   assignSubstitute: (slotId: string, itemId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/substitute`, sendJson("PUT", { itemId })),
+  // 代用も「手持ちのどれか」も外す
   clearSubstitute: (slotId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/substitute`, del),
+  // 代用のアイテムを決めずに、手持ちのどれかで合わせる
+  assignAnyOwned: (slotId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/any-owned`, { method: "PUT" }),
   slotRemoval: (slotId: string) => request<SlotRemovalPreview>(`/api/slots/${enc(slotId)}/removal`, { cache: "no-store" }),
   removeSlot: (slotId: string) => request<RemoveSlotResponse>(`/api/slots/${enc(slotId)}`, del),
 

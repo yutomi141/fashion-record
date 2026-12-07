@@ -59,6 +59,9 @@ async function seed(): Promise<void> {
   expect((await json("PUT", `/api/looks/${lookId}/crop`, { x: 0.1, y: 0.2, w: 0.5, h: 0.6 })).status).toBe(200);
   const slot = await env.DB.prepare("SELECT id FROM slots WHERE look_id = ?1 AND item_id = ?2").bind(lookId, wanted).first<{ id: string }>();
   expect((await json("PUT", `/api/slots/${slot?.id}/substitute`, { itemId: owned })).status).toBe(200);
+  // 靴の枠は「手持ちのどれか」
+  const shoesSlot = await env.DB.prepare("SELECT id FROM slots WHERE look_id = ?1 AND item_id = ?2").bind(lookId, shoes).first<{ id: string }>();
+  expect((await json("PUT", `/api/slots/${shoesSlot?.id}/any-owned`)).status).toBe(200);
   expect((await sendFile("POST", `/api/looks/${lookId}/worn`, png(), { wornOn: "2026-11-30" })).status).toBe(201);
 
   // 取り込んだ商品画像（記録と画像）
@@ -171,7 +174,21 @@ describe("復元", () => {
     // 画面の API からも同じに見える
     const looks = (await (await json("GET", "/api/looks?season=autumn&filter=all")).json()) as { looks: { tags: string[]; filled: number }[] };
     expect(looks.looks[0]?.tags).toEqual(["休日", "きれいめ"]);
-    expect(looks.looks[0]?.filled).toBe(1);
+    expect(looks.looks[0]?.filled).toBe(2);
+  });
+
+  it("「手持ちのどれか」の列が無い前のファイルも、印なしとして復元する", async () => {
+    await seed();
+    const { data, images } = await exportAll();
+    const old = structuredClone(data) as BackupData & { tables: Record<string, Record<string, unknown>[]> };
+    for (const row of old.tables.slots) delete row.any_owned;
+
+    await wipeAll();
+    await uploadImages(images);
+    expect((await restore(old)).status).toBe(200);
+    const flags = await env.DB.prepare("SELECT any_owned FROM slots").all<{ any_owned: number }>();
+    expect(flags.results.length).toBeGreaterThan(0);
+    expect(flags.results.every((row) => row.any_owned === 0)).toBe(true);
   });
 
   it("データがあるときは、確認の言葉が無い・違う復元を拒否し、何も変えない", async () => {
@@ -282,6 +299,12 @@ describe("復元", () => {
     const brokenSlot = structuredClone(data);
     brokenSlot.tables.slots[0] = { ...brokenSlot.tables.slots[0], item_id: "no-such-item" };
     expect(await errorOf(await check(brokenSlot))).toContain("枠");
+
+    const bothSubstitutes = structuredClone(data);
+    const subRow = bothSubstitutes.tables.slots.find((row) => row.substitute_item_id !== null);
+    if (!subRow) throw new Error("代用のある枠が無い");
+    subRow.any_owned = 1;
+    expect(await errorOf(await check(bothSubstitutes))).toContain("「手持ちのどれか」の枠に代用のアイテムがある");
 
     const badKey = structuredClone(data);
     badKey.tables.items[0] = { ...badKey.tables.items[0], image_key: "../secret" };

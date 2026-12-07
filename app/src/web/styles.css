@@ -233,6 +233,8 @@ nav.tabs .add { flex: 0 0 46px; width: 46px; height: 46px; padding: 0; border-ra
 .pick { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; text-align: left; padding: 9px 0; border-bottom: 1px solid var(--rule); }
 .pick .thumb { width: 52px; height: 62px; }
 .pick .item-spec { display: block; }
+/* 代用のシートの一番上の「決まった〇〇にしない」。写真の代わりに、写真と同じ大きさの印を置く */
+.any-owned-mark { width: 52px; height: 62px; border-radius: var(--photo-radius); border: 1.5px dashed var(--indigo); color: var(--indigo); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
 .sheet-top { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 4px; }
 .sheet-top .thumb { width: 96px; height: 116px; }
 .sheet-top h3 { font-size: 16px; line-height: 1.4; }
@@ -342,7 +344,11 @@ img.cropped.contain { object-fit: contain; }
 .sub-line b { color: var(--ink); overflow-wrap: anywhere; }
 .sub-line .link.quiet { margin-left: 0; }
 /* 枠の「コーデから外す」。所有の切り替え（右上）と離し、名前の列の下に控えめに置く */
-.slot-remove { grid-column: 2 / -1; margin-top: -8px; }
+.slot-remove { grid-column: 2 / -1; margin-top: -8px; display: flex; flex-wrap: wrap; gap: 0 16px; }
+/* 代用しているときのお手本の注記。主役の代用品より下げ、押すとお手本のアイテムを開く */
+.model-note { font-size: 11px; color: var(--ink-3); text-align: left; overflow-wrap: anywhere; padding: 2px 0; }
+/* 「手持ちのどれか」の枠では、お手本の写真を薄くして、特定の服ではないことを見せる */
+.thumb.faded > * { opacity: 0.4; }
 .slot-remove .link.quiet { margin-left: 0; font-size: 11px; padding: 4px 0; }
 .section-label { font-size: 12px; color: var(--ink-3); margin: 22px 0 8px; }
 .quiet-box { position: relative; display: block; width: 100%; padding: 14px 16px; text-align: left; background: var(--surface); border-radius: var(--photo-radius); color: var(--ink-2); cursor: pointer; }

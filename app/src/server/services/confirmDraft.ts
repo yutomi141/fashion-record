@@ -144,12 +144,15 @@ export class ConfirmDraft {
       );
     });
 
-    // 所有にする。所有の切り替え（ItemService.setOwned）と同じく、そのアイテムをお手本にしている枠の代用を解除する
+    // 所有にする。所有の切り替え（ItemService.setOwned）と同じく、そのアイテムをお手本にしている枠の代用と「手持ちのどれか」を解除する
     for (const id of ownedIds) {
       statements.push(
         this.db.prepare(`UPDATE items SET owned = 1 WHERE id = ?2 AND ${stillOpen}`).bind(draft.id, id),
         this.db
-          .prepare(`UPDATE slots SET substitute_item_id = NULL WHERE item_id = ?2 AND substitute_item_id IS NOT NULL AND ${stillOpen}`)
+          .prepare(
+            `UPDATE slots SET substitute_item_id = NULL, any_owned = 0
+             WHERE item_id = ?2 AND (substitute_item_id IS NOT NULL OR any_owned = 1) AND ${stillOpen}`,
+          )
           .bind(draft.id, id),
       );
     }

@@ -356,7 +356,7 @@ const searchLooks = defineTool({
   name: "search_looks",
   description:
     "コーデを、季節・揃い具合・名前の一部・タグで探す（例:「冬であと 1 点のコーデは？」）。条件はすべて任意。" +
-    "揃い具合は all（すべて）・complete（フルセット: すべての枠が所有か代用）・oneLeft（あと 1 点）。" +
+    "揃い具合は all（すべて）・complete（フルセット: すべての枠が所有か代用。代用には、アイテムを決めずに手持ちのどれかで合わせる枠（anyOwned）も含む）・oneLeft（あと 1 点）。" +
     `${TAG_NOTE}tag は 1 つだけ指定でき、全角半角・大文字小文字の違いは区別しない。` +
     "各コーデのタグと、枠ごとのお手本のアイテム（所有かどうか）と代用のアイテムを返す。" +
     `新しい順に、既定で ${LOOK_SEARCH_DEFAULT} 件、最大 ${LOOK_SEARCH_MAX} 件まで返す。`,
@@ -403,7 +403,9 @@ const searchLooks = defineTool({
           categoryLabel: CATEGORY_LABEL[slot.item.category],
           model: { id: slot.item.id, brand: slot.item.brand, name: slot.item.name, color: slot.item.color, owned: slot.item.owned },
           substitute: slot.substitute ? { id: slot.substitute.id, brand: slot.substitute.brand, name: slot.substitute.name, color: slot.substitute.color } : null,
-          filled: slot.item.owned || slot.substitute !== null,
+          // 代用のアイテムを決めずに、手持ちのどれかで合わせる枠
+          anyOwned: slot.anyOwned,
+          filled: slot.item.owned || slot.substitute !== null || slot.anyOwned,
         })),
       })),
     };

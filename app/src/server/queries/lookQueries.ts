@@ -53,9 +53,9 @@ export type ItemRow = {
   owned: number;
 };
 
-// 揃った枠の数は「代用がある、またはお手本を所有している」枠を数える
+// 揃った枠の数は「代用がある、手持ちのどれかで合わせる、またはお手本を所有している」枠を数える
 const TOTAL_EXPR = "COUNT(sl.id)";
-const FILLED_EXPR = "COALESCE(SUM(CASE WHEN sl.substitute_item_id IS NOT NULL OR i.owned = 1 THEN 1 ELSE 0 END), 0)";
+const FILLED_EXPR = "COALESCE(SUM(CASE WHEN sl.substitute_item_id IS NOT NULL OR sl.any_owned = 1 OR i.owned = 1 THEN 1 ELSE 0 END), 0)";
 // 「あと1点」は、揃っていない枠がちょうどこの数のコーデ
 const ONE_LEFT = 1;
 
@@ -124,7 +124,7 @@ export function toItem(row: ItemRow): Item {
 
 // 枠と、そのお手本・代用のアイテムを、接頭辞つきの列（i_*, s_*）で取る
 const SLOT_SELECT = `
-  SELECT sl.id AS slot_id, sl.look_id, sl.position, ${itemColumns("i", "i_")}, ${itemColumns("s", "s_")}
+  SELECT sl.id AS slot_id, sl.look_id, sl.position, sl.any_owned, ${itemColumns("i", "i_")}, ${itemColumns("s", "s_")}
   FROM slots sl
   JOIN items i ON i.id = sl.item_id
   LEFT JOIN items s ON s.id = sl.substitute_item_id`;
@@ -172,6 +172,15 @@ const toWornPhoto = (row: WornRow): WornPhoto => ({
   imageUrl: imageUrl(row.image_key) ?? "",
   wornOn: row.worn_on,
   createdAt: row.created_at,
+});
+
+// 枠の行（SLOT_SELECT）から、枠 1 つ分を組み立てる
+const toSlot = (row: Record<string, unknown>, item: Item): Slot => ({
+  id: String(row.slot_id),
+  position: Number(row.position),
+  item,
+  substitute: pickItem(row, "s_"),
+  anyOwned: row.any_owned === 1,
 });
 
 // 接頭辞つきの列（i_id, s_id …）から、アイテム 1 件分を取り出す
@@ -224,7 +233,7 @@ export class LookQueries {
       const item = pickItem(row, "i_");
       if (!item) continue;
       const list = slots.get(String(row.look_id)) ?? [];
-      list.push({ id: String(row.slot_id), position: Number(row.position), item, substitute: pickItem(row, "s_") });
+      list.push(toSlot(row, item));
       slots.set(String(row.look_id), list);
     }
     return {
@@ -323,7 +332,7 @@ export class LookQueries {
     const slots: Slot[] = ((slotResult?.results ?? []) as Record<string, unknown>[]).flatMap((row) => {
       const item = pickItem(row, "i_");
       if (!item) return [];
-      return [{ id: String(row.slot_id), position: Number(row.position), item, substitute: pickItem(row, "s_") }];
+      return [toSlot(row, item)];
     });
     return {
       ...toSummary(look),

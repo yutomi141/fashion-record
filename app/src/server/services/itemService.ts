@@ -57,15 +57,15 @@ export class ItemService {
   }
 
   // 所有を切り替える。所有はアイテムの属性なので、このアイテムを使うすべてのコーデに反映される。
-  // - 所有にした: このアイテムをお手本にしている枠の代用を解除する（お手本そのものが揃うため）
+  // - 所有にした: このアイテムをお手本にしている枠の代用と「手持ちのどれか」を解除する（お手本そのものが揃うため）
   // - 所有を外した: このアイテムを代用にしている枠の代用を解除する（手持ちでなくなったため）
   async setOwned(id: string, owned: boolean): Promise<OwnedResponse> {
-    const clearColumn = owned ? "item_id" : "substitute_item_id";
+    const clear = owned
+      ? "UPDATE slots SET substitute_item_id = NULL, any_owned = 0 WHERE item_id = ?1 AND (substitute_item_id IS NOT NULL OR any_owned = 1)"
+      : "UPDATE slots SET substitute_item_id = NULL WHERE substitute_item_id = ?1";
     const [updated, cleared] = await this.db.batch([
       this.db.prepare("UPDATE items SET owned = ?2 WHERE id = ?1").bind(id, owned ? 1 : 0),
-      this.db
-        .prepare(`UPDATE slots SET substitute_item_id = NULL WHERE ${clearColumn} = ?1 AND substitute_item_id IS NOT NULL`)
-        .bind(id),
+      this.db.prepare(clear).bind(id),
     ]);
     if (!updated?.meta.changes) throw notFound("アイテム");
     const item = await new ItemQueries(this.db).find(id);

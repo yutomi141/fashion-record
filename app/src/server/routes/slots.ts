@@ -14,6 +14,13 @@ slotRoutes.put("/:id/substitute", async (c) => {
   return c.json({ ok: true } satisfies OkResponse);
 });
 
+// 代用のアイテムを決めずに、手持ちのどれかで合わせる（外すときは DELETE /:id/substitute）
+slotRoutes.put("/:id/any-owned", async (c) => {
+  await new SubstituteService(c.env.DB).assignAnyOwned(c.req.param("id"));
+  return c.json({ ok: true } satisfies OkResponse);
+});
+
+// 代用も「手持ちのどれか」も外す
 slotRoutes.delete("/:id/substitute", async (c) => {
   await new SubstituteService(c.env.DB).clear(c.req.param("id"));
   return c.json({ ok: true } satisfies OkResponse);

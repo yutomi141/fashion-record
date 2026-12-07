@@ -19,7 +19,9 @@ const CELEBRATE_MS = 900;
 // notice は、代用を選ぶシートの上に出す知らせ（追加した服を代用にできなかった理由）
 type SheetState = { kind: "none" } | { kind: "sub"; slot: Slot; notice?: string } | { kind: "addOwned"; slot: Slot } | { kind: "edit" } | { kind: "crop" };
 
-// 枠 1 つ分の行。所有の切り替え・代用の解除・代用を選ぶシートを開く・コーデから外す
+// 枠 1 つ分の行。所有の切り替え・代用を選ぶシートを開く・代用の解除・コーデから外す。
+// 代用があるときは、実際に着る代用のアイテムを主役にし、お手本は小さな注記に下げる。
+// 「手持ちのどれか」のときは、お手本の写真を薄く出し、手持ちで合わせることを主に書く
 function SlotRow({
   slot,
   busy,
@@ -34,37 +36,39 @@ function SlotRow({
   onToggle: () => void;
   onPickSub: () => void;
   onClearSub: () => void;
-  onOpenItem: () => void;
+  onOpenItem: (itemId: string) => void;
   onRemove: () => void;
 }) {
-  const { item, substitute } = slot;
+  const { item, substitute, anyOwned } = slot;
   const flip = useChangePulse(item.owned, OWN_FLIP_MS);
+  const label = CATEGORY_LABEL[item.category];
+  const replaced = substitute !== null || anyOwned;
+  // 行の主役（写真・名前を押すと開くアイテム）。手持ちのどれかのときは、お手本を開く
+  const main = substitute ?? item;
+
   return (
     <div className="item-row">
-      <button type="button" onClick={onOpenItem} aria-label={`${itemPlain(item)}の詳細`}>
-        <ItemThumb item={item} />
+      <button type="button" onClick={() => onOpenItem(main.id)} aria-label={`${itemPlain(main)}の詳細`}>
+        <ItemThumb item={main} className={anyOwned ? "thumb faded" : "thumb"} />
       </button>
-      <button type="button" className="item-info" onClick={onOpenItem}>
-        <div className="item-cat">{CATEGORY_LABEL[item.category]}</div>
-        <div className="item-name">
-          <ItemName item={item} />
-        </div>
-        <div className="item-spec">{itemSpec(item)}</div>
+      <button type="button" className="item-info" onClick={() => onOpenItem(main.id)}>
+        <div className="item-cat">{label}</div>
+        <div className="item-name">{anyOwned ? `手持ちの${label}で合わせる` : <ItemName item={main} />}</div>
+        {anyOwned ? null : <div className="item-spec">{itemSpec(main)}</div>}
       </button>
       {substitute ? (
         <span className="status own">代用</span>
+      ) : anyOwned ? (
+        <span className="status own">手持ち</span>
       ) : (
         <button type="button" className={`status ${item.owned ? "own" : ""} ${flip ? "flip" : ""}`} aria-pressed={item.owned} onClick={onToggle} disabled={busy}>
           {item.owned ? "所有" : "気になる"}
         </button>
       )}
-      {substitute ? (
+      {replaced ? (
         <div className="sub-line">
-          <span>
-            代用：<b>{itemPlain(substitute)}</b>
-          </span>
-          <button type="button" className="link quiet" onClick={onClearSub} disabled={busy}>
-            外す
+          <button type="button" className="model-note" onClick={() => onOpenItem(item.id)}>
+            お手本：{itemPlain(item)}
           </button>
         </div>
       ) : !item.owned ? (
@@ -76,6 +80,16 @@ function SlotRow({
       ) : null}
       {/* 所有の切り替え（右上）から離すため、左寄せの別の行に置く */}
       <div className="slot-remove">
+        {replaced ? (
+          <>
+            <button type="button" className="link quiet" onClick={onPickSub} disabled={busy}>
+              選び直す
+            </button>
+            <button type="button" className="link quiet" onClick={onClearSub} disabled={busy}>
+              {substitute ? "代用を外す" : "手持ちを外す"}
+            </button>
+          </>
+        ) : null}
         <button type="button" className="link quiet" onClick={onRemove} disabled={busy}>
           コーデから外す
         </button>
@@ -85,6 +99,7 @@ function SlotRow({
 }
 
 // 手持ちで代用する: お手本と同じ種類のアイテムから選ぶ。
+// 一番上の「決まった〇〇にしない」は、代用のアイテムを決めずに手持ちのどれかで合わせる（靴のように日によって替えるもの向け）。
 // 所有しているアイテムは、そのまま代用にする。
 // 「気になる」で登録してある服は候補から外さず、持っていると答えたら所有にしてから代用にする
 // （所有だけに絞ると、持っている服を「気になる」のまま登録していたときに、選ぶものが無くて行き止まりになる）
@@ -105,10 +120,22 @@ function SubstitutePicker({
   const version = useDataVersion();
   const candidates = useLoad(() => api.items({ category: slot.item.category }), `sub:${slot.id}:${version}`);
   const { busy, error, run } = useBusy();
-  const others = (candidates.data?.items ?? []).filter((item) => item.id !== slot.item.id);
+  // お手本そのものと、いま代用にしているアイテムは候補に出さない（選び直すときに同じものを選ばせない）
+  const others = (candidates.data?.items ?? []).filter((item) => item.id !== slot.item.id && item.id !== slot.substitute?.id);
   const owned = others.filter((item) => item.owned);
   const wanted = others.filter((item) => !item.owned);
   const label = CATEGORY_LABEL[slot.item.category];
+
+  const pickAnyOwned = () =>
+    run(async () => {
+      try {
+        await api.assignAnyOwned(slot.id);
+      } finally {
+        notifyDataChanged();
+      }
+      showToast(`手持ちの${label}で合わせることにした`);
+      onDone();
+    });
 
   const pick = (item: ItemSummary) =>
     run(async () => {
@@ -131,6 +158,17 @@ function SubstitutePicker({
           {notice}
         </p>
       ) : null}
+      {slot.anyOwned ? null : (
+        <button type="button" className="pick any-owned" onClick={pickAnyOwned} disabled={busy}>
+          <span className="any-owned-mark" aria-hidden="true">
+            手持ち
+          </span>
+          <span>
+            <span className="item-name">決まった{label}にしない</span>
+            <span className="item-spec">手持ちのどれかで合わせる。{label}を登録しなくても揃った数に入る</span>
+          </span>
+        </button>
+      )}
       {candidates.data ? (
         <>
           {owned.map((item) => (
@@ -164,7 +202,7 @@ function SubstitutePicker({
               ))}
             </>
           ) : null}
-          {others.length === 0 ? <p className="empty compact">代用にできる{label}がまだ無い。「持っている服を追加」から登録する</p> : null}
+          {others.length === 0 ? <p className="field-note">登録してある{label}はまだ無い。決まった{label}で合わせるなら「持っている服を追加」から登録する</p> : null}
         </>
       ) : (
         <StatusMessage loading={candidates.loading} error={candidates.error} onRetry={candidates.reload} />
@@ -265,7 +303,7 @@ function LookBody({ look }: { look: LookDetailData }) {
     run(async () => {
       await api.clearSubstitute(slot.id);
       notifyDataChanged();
-      showToast("代用を外した");
+      showToast(slot.anyOwned ? "手持ちを外した" : "代用を外した");
     });
   // 「持っている服を追加」で登録した服を、そのままこの枠の代用にする（もう一度選ばせない）。
   // 種類を変えた・「持っている」を外したなどで代用にできないときは、理由を付けて候補の一覧へ戻す
@@ -400,7 +438,7 @@ function LookBody({ look }: { look: LookDetailData }) {
             onToggle={() => void toggleOwned(slot)}
             onPickSub={() => setSheet({ kind: "sub", slot })}
             onClearSub={() => void clearSub(slot)}
-            onOpenItem={() => setItemId(slot.item.id)}
+            onOpenItem={setItemId}
             onRemove={() => void removeSlot(slot)}
           />
         ))}

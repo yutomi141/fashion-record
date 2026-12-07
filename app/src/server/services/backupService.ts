@@ -32,7 +32,7 @@ const COLUMNS: Record<BackupTable, readonly string[]> = {
   looks: ["id", "title", "source_account", "source_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "draft_id", "created_at"],
   look_seasons: ["look_id", "season"],
   look_tags: ["look_id", "tag_key", "label", "position"],
-  slots: ["id", "look_id", "item_id", "substitute_item_id", "position"],
+  slots: ["id", "look_id", "item_id", "substitute_item_id", "position", "any_owned"],
   worn_photos: ["id", "look_id", "image_key", "worn_on", "created_at"],
   product_images: ["url", "image_key", "image_url", "content_type", "bytes", "created_at"],
 };
@@ -97,7 +97,10 @@ const ROW_SCHEMAS = {
   }),
   look_seasons: z.strictObject({ look_id: id, season: z.enum(SEASONS) }),
   look_tags: z.strictObject({ look_id: id, tag_key: text.min(1), label: text.min(1), position: int }),
-  slots: z.strictObject({ id, look_id: id, item_id: id, substitute_item_id: id.nullable(), position: int }),
+  // any_owned は後から足した列。足す前に書き出したファイルには無いので、無ければ 0（印なし）にする
+  slots: z
+    .strictObject({ id, look_id: id, item_id: id, substitute_item_id: id.nullable(), position: int, any_owned: flag.default(0) })
+    .refine((r) => !(r.any_owned === 1 && r.substitute_item_id !== null), "「手持ちのどれか」の枠に代用のアイテムがある"),
   worn_photos: z.strictObject({ id, look_id: id, image_key: imageKey, worn_on: optText, created_at: timestamp }),
   product_images: z.strictObject({
     url: text.min(1),

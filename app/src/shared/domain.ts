@@ -132,7 +132,7 @@ export type Item = {
 
 // 「服を並べた絵」（要件定義書 4.8）を組み立てるのに使う、アイテムの一部の項目
 export type PieceItem = Pick<Item, "id" | "category" | "name" | "imageUrl" | "crop" | "owned">;
-// 枠 1 つ分の絵の材料。代用があれば代用の画像を使う
+// 枠 1 つ分の絵の材料。代用があれば代用の画像を使う（「手持ちのどれか」の枠は、お手本の画像のまま）
 export type SlotPiece = { item: PieceItem; substitute: PieceItem | null };
 
 export type LookSummary = {
@@ -149,7 +149,9 @@ export type LookSummary = {
   tags: string[];
 };
 
-export type Slot = { id: string; position: number; item: Item; substitute: Item | null };
+// anyOwned は「手持ちのどれか」の印（特定の代用のアイテムを決めずに、手持ちのどれかで合わせる）。
+// 立っているときは substitute は null。代用か「手持ちのどれか」のどちらかがあれば、枠は揃っている
+export type Slot = { id: string; position: number; item: Item; substitute: Item | null; anyOwned: boolean };
 
 // 着た写真。wornOn は YYYY-MM-DD
 export type WornPhoto = { id: string; imageUrl: string; wornOn: string | null; createdAt: string };

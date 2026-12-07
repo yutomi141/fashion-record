@@ -530,6 +530,68 @@ describe("代用と所有の規則（要件定義書 4.2・4.3）", () => {
   });
 });
 
+describe("手持ちのどれか（要件定義書 4.2）", () => {
+  const anyOwned = (slotId: string) => json("PUT", `/api/slots/${slotId}/any-owned`);
+
+  it("代用のアイテムを決めずに揃った数に入れられ、外すと元に戻る", async () => {
+    const shoes = await createItem({ category: "shoes", name: "お手本の靴" });
+    const top = await createItem({ name: "所有のニット", owned: true });
+    const lookId = await createLook([top, shoes]);
+    const slot = await slotOf(lookId, shoes);
+    expect(await look(lookId)).toMatchObject({ total: 2, filled: 1 });
+
+    expect((await anyOwned(slot.id)).status).toBe(200);
+    expect(await look(lookId)).toMatchObject({ total: 2, filled: 2 });
+    // お手本の商品情報は残り、代用のアイテムは持たない
+    expect(await slotOf(lookId, shoes)).toMatchObject({ item: { id: shoes, name: "お手本の靴" }, substitute: null, anyOwned: true });
+    expect((await getJson<LooksResponse>("/api/looks?filter=complete")).looks.map((l) => l.id)).toEqual([lookId]);
+
+    expect((await json("DELETE", `/api/slots/${slot.id}/substitute`)).status).toBe(200);
+    expect(await slotOf(lookId, shoes)).toMatchObject({ substitute: null, anyOwned: false });
+    expect(await look(lookId)).toMatchObject({ filled: 1 });
+  });
+
+  it("代用のアイテムとはどちらか一方だけで、後から選んだほうに置き換わる", async () => {
+    const shoes = await createItem({ category: "shoes", name: "お手本の靴" });
+    const myShoes = await createItem({ category: "shoes", name: "手持ちの靴", owned: true });
+    const lookId = await createLook([shoes]);
+    const slot = await slotOf(lookId, shoes);
+
+    expect((await assign(slot.id, myShoes)).status).toBe(200);
+    expect((await anyOwned(slot.id)).status).toBe(200);
+    expect(await slotOf(lookId, shoes)).toMatchObject({ substitute: null, anyOwned: true });
+
+    expect((await assign(slot.id, myShoes)).status).toBe(200);
+    expect(await slotOf(lookId, shoes)).toMatchObject({ substitute: { id: myShoes }, anyOwned: false });
+    expect(await look(lookId)).toMatchObject({ total: 1, filled: 1 });
+  });
+
+  it("お手本を所有している枠には付けられず、無い枠は 404", async () => {
+    const owned = await createItem({ category: "shoes", name: "所有の靴", owned: true });
+    const lookId = await createLook([owned]);
+    const res = await anyOwned((await slotOf(lookId, owned)).id);
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toBe("お手本のアイテムを所有している枠には「手持ちのどれか」を付けられない");
+    expect((await slotOf(lookId, owned)).anyOwned).toBe(false);
+    expect((await anyOwned("no-such-slot")).status).toBe(404);
+  });
+
+  it("お手本を所有にすると外れ、所有を戻しても付け直さない", async () => {
+    const shoes = await createItem({ category: "shoes", name: "お手本の靴" });
+    const lookId = await createLook([shoes]);
+    expect((await anyOwned((await slotOf(lookId, shoes)).id)).status).toBe(200);
+
+    const res = await setOwned(shoes, true);
+    expect(((await res.json()) as OwnedResponse).clearedSubstitutes).toBe(1);
+    expect(await slotOf(lookId, shoes)).toMatchObject({ anyOwned: false });
+    expect(await look(lookId)).toMatchObject({ filled: 1 });
+
+    expect((await setOwned(shoes, false)).status).toBe(200);
+    expect(await slotOf(lookId, shoes)).toMatchObject({ anyOwned: false });
+    expect(await look(lookId)).toMatchObject({ filled: 0 });
+  });
+});
+
 describe("コーデから外す（要件定義書 4.2）", () => {
   const preview = (slotId: string) => getJson<SlotRemovalPreview>(`/api/slots/${slotId}/removal`);
   const removeSlot = (slotId: string) => json("DELETE", `/api/slots/${slotId}`);
