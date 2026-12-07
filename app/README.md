@@ -18,6 +18,8 @@ npm run typecheck
 
 D1 と R2 は、どちらもローカルの再現（`.wrangler/state/`）を使う。
 
+試作の画像（`prototype/img/`）は他人の投稿のスクショなので、リポジトリに入れていない（`.gitignore`）。`npm run db:seed-images:local` は、手元にその画像があるときだけ使える。試作のデータのアカウント名は架空の名前（`sample_style_a` など）に置き換えてある。
+
 ## デプロイ
 
 公開先は個人の Cloudflare アカウント（`wrangler.jsonc` の `account_id`）。`wrangler login` のアカウントとは別なので、個人アカウントの API トークンを読み込んでから実行する。トークンはリポジトリの外のファイルに置く。
