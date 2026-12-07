@@ -22,6 +22,8 @@ export type InboxOverviewRow = {
   createdAt: string;
   openDrafts: number;
   editedByOwner: boolean;
+  // この未整理にまとめた、同じ投稿の情報用の 1 枚の ID
+  infoInboxIds: string[];
 };
 
 export type InboxImageRow = {
@@ -33,10 +35,11 @@ export type InboxImageRow = {
   height: number;
 };
 
-type OverviewDbRow = Omit<InboxOverviewRow, "editedByOwner" | "createdAt" | "openDrafts"> & {
+type OverviewDbRow = Omit<InboxOverviewRow, "editedByOwner" | "createdAt" | "openDrafts" | "infoInboxIds"> & {
   created_at: string;
   open_drafts: number;
   edited_by_owner: number;
+  info_ids: string;
 };
 
 // 未整理の読み取り（AI のツール向け）
@@ -46,13 +49,15 @@ export class InboxQueries {
   // 状態ごとの件数と、読み取り待ち・登録案ありの未整理（古い順、上限まで）。登録済みと破棄は一覧に含めない
   async overview(limit: number): Promise<{ counts: Record<InboxStatus, number>; entries: InboxOverviewRow[] }> {
     const [countResult, entryResult] = await this.db.batch([
-      this.db.prepare("SELECT status, COUNT(*) AS n FROM inbox GROUP BY status"),
+      // まとめた情報用の 1 枚は数えない（写真として使う未整理の一部として扱う）
+      this.db.prepare("SELECT status, COUNT(*) AS n FROM inbox WHERE merged_into IS NULL GROUP BY status"),
       this.db
         .prepare(
           `SELECT i.id, i.status, i.version, i.width, i.height, i.created_at,
              (SELECT COUNT(*) FROM drafts d WHERE d.inbox_id = i.id AND d.status = 'open') AS open_drafts,
-             EXISTS (SELECT 1 FROM drafts d WHERE d.inbox_id = i.id AND d.status = 'open' AND d.edited_by_owner = 1) AS edited_by_owner
-           FROM inbox i WHERE i.status IN ('waiting', 'drafted')
+             EXISTS (SELECT 1 FROM drafts d WHERE d.inbox_id = i.id AND d.status = 'open' AND d.edited_by_owner = 1) AS edited_by_owner,
+             (SELECT json_group_array(c.id) FROM inbox c WHERE c.merged_into = i.id AND c.status != 'discarded') AS info_ids
+           FROM inbox i WHERE i.status IN ('waiting', 'drafted') AND i.merged_into IS NULL
            ORDER BY i.created_at, i.id LIMIT ?1`,
         )
         .bind(limit),
@@ -68,6 +73,7 @@ export class InboxQueries {
       createdAt: row.created_at,
       openDrafts: row.open_drafts,
       editedByOwner: row.edited_by_owner === 1,
+      infoInboxIds: JSON.parse(row.info_ids) as string[],
     }));
     return { counts, entries };
   }

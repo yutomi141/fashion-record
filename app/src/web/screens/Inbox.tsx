@@ -341,6 +341,13 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
     });
   };
 
+  // AI が間違えてまとめた 1 枚を、別の未整理に戻す（消さないので確認は出さない）
+  const separateShot = (shotId: string) =>
+    void act(shotId, "separate", async () => {
+      await api.separateInbox(shotId);
+      return "別の未整理に戻した";
+    });
+
   const entries = data?.inbox ?? [];
   const pending = entries.filter((entry) => entry.status !== "registered");
   const counts = Object.fromEntries(COUNTED.map((status) => [status, entries.filter((e) => e.status === status).length])) as Record<InboxStatus, number>;
@@ -356,7 +363,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
         <h1>未整理</h1>
       </header>
       <p className="page-note">
-        スクショや服の写真を入れておく場所。AI に「未整理を片付けて」と頼むと、登録案（コーデか、アイテムだけ）を作る。登録は内容を確かめてから自分で行う。
+        スクショや服の写真を入れておく場所。
       </p>
       {data ? (
         <p className="page-note counts">{COUNTED.map((status) => `${INBOX_STATUS_LABEL[status]} ${counts[status]}`).join("・")}</p>
@@ -401,6 +408,22 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
                 onConfirm={(owned) => void confirmDraft(draft, owned)}
               />
             ))}
+            {entry.infoShots.map((shot) => (
+              <div className="info-shot" key={shot.id}>
+                {shot.imageUrl ? <img src={shot.imageUrl} alt="同じ投稿のもう 1 枚" loading="lazy" /> : <div className="no-image">画像なし</div>}
+                <div>
+                  <p className="info-shot-text">同じ投稿のもう 1 枚。AI がアカウント名をここから読んだ。</p>
+                  <button type="button" className="link quiet" onClick={() => separateShot(shot.id)} disabled={busy}>
+                    {acting?.key === shot.id ? "分けている" : "別の投稿なので分ける"}
+                  </button>
+                  {failure?.key === shot.id ? (
+                    <p className="error" role="alert">
+                      {failure.message}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ))}
             {failure?.key === entry.id ? (
               <p className="error" role="alert">
                 {failure.message}
@@ -417,7 +440,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
           </section>
         );
       })}
-      {counts.registered > 0 ? <p className="page-note tail">登録済み {counts.registered} 枚（一覧には出さない）</p> : null}
+      {counts.registered > 0 ? <p className="page-note tail">登録済み {counts.registered} 枚</p> : null}
 
       <Sheet open={sheetEntry !== undefined} onClose={closeSheet} label="登録案">
         {sheetEntry ? (

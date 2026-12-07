@@ -94,6 +94,12 @@ app.post("/api/inbox/:id/discard", async (c) => {
   return c.json({ ok: true });
 });
 
+// AI がまとめた情報用の 1 枚を、別の未整理に戻す
+app.post("/api/inbox/:id/separate", async (c) => {
+  await inboxService(c.env).separate(c.req.param("id"));
+  return c.json({ ok: true });
+});
+
 app.post("/api/drafts/:id/discard", async (c) => {
   await inboxService(c.env).discardDraft(c.req.param("id"));
   return c.json({ ok: true });

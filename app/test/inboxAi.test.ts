@@ -725,3 +725,72 @@ describe("画面用の API", () => {
     expect(ref && "existingItemId" in ref ? items.find((i) => i.id === ref.existingItemId)?.name : null).toBe("1906R");
   });
 });
+
+describe("同じ投稿の 2 枚をまとめる（save_drafts の infoInboxId）", () => {
+  it("全画面の 1 枚に保存し、アカウント名の写った 1 枚をまとめる。まとめた 1 枚は一覧から消え、AI の登録案は破棄される", async () => {
+    const key = await apiKey();
+    const clean = await uploadInbox();
+    const info = await uploadInbox();
+    // AI が先に、情報用の 1 枚にも登録案を作っていた
+    dataOf(await tool(key, "save_drafts", { inboxId: info, version: 0, looks: [look({ title: "画面のまま" })] }));
+
+    const saved = await tool(key, "save_drafts", { inboxId: clean, version: 0, looks: [look({ sourceAccount: "sample_style_e" })], infoInboxId: info });
+    expect(saved.isError).toBeFalsy();
+    const listed = dataOf<{ inbox: { id: string; infoInboxIds: string[] }[]; counts: { waiting: number; drafted: number } }>(await tool(key, "list_inbox", {}));
+    expect(listed.inbox.map((entry) => entry.id)).toEqual([clean]);
+    expect(listed.inbox[0]?.infoInboxIds).toEqual([info]);
+    expect(listed.counts).toMatchObject({ waiting: 0, drafted: 1 });
+    expect(await count("drafts WHERE inbox_id = ?1 AND status = 'open'", info)).toBe(0);
+
+    const entry = await inboxEntry(clean);
+    expect(entry?.infoShots.map((shot) => shot.id)).toEqual([info]);
+    expect(await inboxEntry(info)).toBeUndefined();
+
+    // 同じ内容でもう一度呼んでも変わらない
+    const again = dataOf<{ unchanged: boolean }>(
+      await tool(key, "save_drafts", { inboxId: clean, version: entry?.version ?? 0, looks: [look({ sourceAccount: "sample_style_e" })], infoInboxId: info }),
+    );
+    expect(again.unchanged).toBe(true);
+    // まとめた 1 枚には保存できない
+    expect(textOf(await tool(key, "save_drafts", { inboxId: info, version: 2, looks: [look()] }))).toContain("まとめてある");
+  });
+
+  it("まとめられない 1 枚は断り、何も変えない", async () => {
+    const key = await apiKey();
+    const main = await uploadInbox();
+    const other = await uploadInbox();
+    expect(textOf(await tool(key, "save_drafts", { inboxId: main, version: 0, looks: [look()], infoInboxId: main }))).toContain("別の未整理");
+    expect((await tool(key, "save_drafts", { inboxId: main, version: 0, looks: [look()], infoInboxId: "no-such" })).isError).toBe(true);
+
+    // 本人が直した登録案のある 1 枚
+    await json("POST", `/api/inbox/${other}/drafts`, look());
+    expect(textOf(await tool(key, "save_drafts", { inboxId: main, version: 0, looks: [look()], infoInboxId: other }))).toContain("本人が修正");
+    // 別の未整理にまとめてある 1 枚
+    const third = await uploadInbox();
+    const fourth = await uploadInbox();
+    dataOf(await tool(key, "save_drafts", { inboxId: third, version: 0, looks: [look()], infoInboxId: fourth }));
+    expect(textOf(await tool(key, "save_drafts", { inboxId: main, version: 0, looks: [look()], infoInboxId: fourth }))).toContain("すでに別の未整理");
+    // ほかの 1 枚がまとめてある未整理は、情報用にしない（2 段にしない）
+    expect(textOf(await tool(key, "save_drafts", { inboxId: main, version: 0, looks: [look()], infoInboxId: third }))).toContain("ほかの 1 枚");
+    expect(await count("drafts WHERE inbox_id = ?1", main)).toBe(0);
+  });
+
+  it("「分ける」で別の未整理に戻し、写真の未整理を破棄すると、まとめた 1 枚も一緒に破棄する", async () => {
+    const key = await apiKey();
+    const clean = await uploadInbox();
+    const info = await uploadInbox();
+    dataOf(await tool(key, "save_drafts", { inboxId: clean, version: 0, looks: [look()], infoInboxId: info }));
+
+    expect((await json("POST", `/api/inbox/${info}/separate`)).status).toBe(200);
+    expect((await inboxEntry(info))?.status).toBe("waiting");
+    expect((await inboxEntry(clean))?.infoShots).toEqual([]);
+
+    // まとめ直してから、写真の未整理を破棄する
+    const version = (await inboxEntry(clean))?.version ?? 0;
+    dataOf(await tool(key, "save_drafts", { inboxId: clean, version, looks: [look()], infoInboxId: info }));
+    const before = await r2Count("inbox/");
+    expect((await json("POST", `/api/inbox/${clean}/discard`)).status).toBe(200);
+    expect(await count("inbox WHERE id IN (?1, ?2) AND status = 'discarded' AND image_key IS NULL", clean, info)).toBe(2);
+    expect(await r2Count("inbox/")).toBe(before - 2);
+  });
+});

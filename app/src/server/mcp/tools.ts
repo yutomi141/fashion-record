@@ -136,7 +136,8 @@ const listInbox = defineTool({
   name: "list_inbox",
   description:
     "未整理（アップロード済みで、まだコーデとして登録していないスクショ）の一覧を返す。対象は「読み取り待ち」と「登録案あり」だけで、古い順。" +
-    "各行は ID・状態・更新番号（version）・画像の大きさ・未確定の登録案の件数・本人が修正した登録案があるか（あれば save_drafts はできない）を持つ。" +
+    "各行は ID・状態・更新番号（version）・画像の大きさ・未確定の登録案の件数・本人が修正した登録案があるか（あれば save_drafts はできない）・" +
+    "まとめた情報用の 1 枚の ID（infoInboxIds。save_drafts の infoInboxId でまとめたもの）を持つ。" +
     "summary に状態ごとの件数を書いてある。登録済みと破棄したものは一覧に含めない。",
   schema: z.strictObject({}, { error: unknownKeys }),
   readOnly: true,
@@ -165,6 +166,7 @@ const listInbox = defineTool({
         createdAt: entry.createdAt,
         openDrafts: entry.openDrafts,
         editedByOwner: entry.editedByOwner,
+        infoInboxIds: entry.infoInboxIds,
       })),
     };
   },
@@ -244,12 +246,19 @@ const saveDrafts = defineTool({
     "同じ未整理に保存し直すと、AI が前に保存した未確定の登録案（コーデもアイテムだけも）を、渡した一式で置き換える（増えない）。同じ内容で 2 回呼んでも結果は変わらない。" +
     "更新番号（version）が古い場合、本人が修正した登録案がある場合、確定済みの登録案がある場合は拒否する。" +
     "登録案の確定は本人がアプリで行う（このツールでは確定しない）。" +
+    "同じ投稿のスクショが 2 枚あることがある（インスタの画面のままでアカウント名が写った 1 枚と、全画面にしてアカウント名の無い 1 枚。写真は同じ）。" +
+    "そのときは、全画面の 1 枚の inboxId に保存し、アカウント名の写った 1 枚の ID を infoInboxId に渡す。アカウント名（sourceAccount）はその 1 枚から読み、" +
+    "商品名などの文字と切り抜き範囲は全画面の 1 枚から読む。まとめた 1 枚は一覧から消え、AI がそれに作った未確定の登録案は破棄される。" +
+    "写真が違う（別の投稿の）2 枚はまとめない。" +
     "新しいアイテムのブランド・商品名・色がすべて登録済みのアイテムと一致すると、確定のときに既存のアイテムが使われる。" +
     `各コーデに任意で tags を付けられ、確定したコーデに引き継がれる。${TAG_NOTE}` +
     `1 つ ${LIMITS.tag} 文字まで、1 コーデに ${LIMITS.tagsPerLook} 個まで。全角半角・大文字小文字の違いだけのタグは 1 つにまとめる。`,
   schema: z.strictObject(
     {
       inboxId: idArg("inboxId").describe("未整理の ID"),
+      infoInboxId: idArg("infoInboxId")
+        .optional()
+        .describe("同じ投稿の、アカウント名などが写ったもう 1 枚の未整理の ID（任意）。渡すと、inboxId の未整理にまとめる"),
       version: z
         .number({ error: "version は整数で渡す" })
         .int("version は整数で渡す")
@@ -278,9 +287,9 @@ const saveDrafts = defineTool({
       `登録案は looks と itemDrafts を合わせて ${LIMITS.draftsPerSave} 件までにする`,
     ),
   readOnly: false,
-  run: async ({ inboxId, version, looks, itemDrafts }, { env }) => {
+  run: async ({ inboxId, version, looks, itemDrafts, infoInboxId }, { env }) => {
     // 登録案は、コーデ → アイテムだけの順に並べて保存する
-    const result = await new InboxService(env.DB, env.IMAGES).saveAiDrafts(inboxId, version, [...(looks ?? []), ...(itemDrafts ?? [])]);
+    const result = await new InboxService(env.DB, env.IMAGES).saveAiDrafts(inboxId, version, [...(looks ?? []), ...(itemDrafts ?? [])], infoInboxId ?? null);
     return {
       ...result,
       message: result.unchanged

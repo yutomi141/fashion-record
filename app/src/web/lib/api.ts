@@ -120,6 +120,7 @@ export const api = {
     request<ConfirmDraftResponse>(`/api/drafts/${enc(draftId)}/confirm`, sendJson("POST", owned === undefined ? undefined : { owned })),
   discardDraft: (draftId: string) => request<OkResponse>(`/api/drafts/${enc(draftId)}/discard`, sendJson("POST")),
   discardInbox: (inboxId: string) => request<OkResponse>(`/api/inbox/${enc(inboxId)}/discard`, sendJson("POST")),
+  separateInbox: (inboxId: string) => request<OkResponse>(`/api/inbox/${enc(inboxId)}/separate`, sendJson("POST")),
   connections: () => request<ConnectionsResponse>("/api/connections"),
   createKey: (name: string) => request<ApiKeySummary & { key: string }>("/api/keys", sendJson("POST", { name })),
   revokeKey: (id: string) => request<{ ok: true }>(`/api/keys/${enc(id)}`, del),

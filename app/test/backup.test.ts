@@ -192,6 +192,39 @@ describe("復元", () => {
     expect(flags.results.every((row) => row.any_owned === 0)).toBe(true);
   });
 
+  it("まとめた未整理（merged_into）も元どおりに戻し、列の無い前のファイルはまとめなしとして戻す。壊れた指し先は拒否する", async () => {
+    await seed();
+    const main = await idOf(await sendFile("POST", "/api/inbox", png(), { width: "100", height: "200" }));
+    const info = await idOf(await sendFile("POST", "/api/inbox", png(), { width: "100", height: "200" }));
+    await env.DB.prepare("UPDATE inbox SET merged_into = ?1 WHERE id = ?2").bind(main, info).run();
+    const { data, images } = await exportAll();
+
+    await wipeAll();
+    await uploadImages(images);
+    expect((await restore(data)).status).toBe(200);
+    expect((await env.DB.prepare("SELECT merged_into FROM inbox WHERE id = ?1").bind(info).first<{ merged_into: string }>())?.merged_into).toBe(main);
+
+    type Raw = BackupData & { tables: Record<string, Record<string, unknown>[]> };
+    const old = structuredClone(data) as Raw;
+    for (const row of old.tables.inbox) delete row.merged_into;
+    expect((await restore(old, "置き換える")).status).toBe(200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM inbox WHERE merged_into IS NOT NULL").first<number>("n")).toBe(0);
+
+    // 自分自身・無い未整理・まとめてある未整理を指すファイルは拒否する
+    const broken = (target: string) => {
+      const file = structuredClone(data) as Raw;
+      for (const row of file.tables.inbox) if (row.id === info) row.merged_into = target;
+      return file;
+    };
+    const chained = structuredClone(data) as Raw;
+    for (const row of chained.tables.inbox) if (row.id !== main && row.id !== info) row.merged_into = info;
+    for (const file of [broken(info), broken("00000000-0000-4000-8000-000000000000"), chained]) {
+      const res = await check(file);
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toContain("まとめた未整理");
+    }
+  });
+
   it("データがあるときは、確認の言葉が無い・違う復元を拒否し、何も変えない", async () => {
     await seed();
     const { data, images } = await exportAll();

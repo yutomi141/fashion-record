@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CATEGORY_LABEL, FULL_RECT, type ItemDetail, type LookSummary, type SlotPiece } from "../../shared/domain";
 import { CropEditor } from "../components/CropEditor";
 import { ItemName, ItemThumb, LookCover, OWN_FLIP_MS, StatusMessage, itemSpec } from "../components/parts";
+import { PhotoViewer } from "../components/PhotoViewer";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
 import { notifyDataChanged, showToast, useBusy, useChangePulse, useDataVersion, useLoad } from "../lib/hooks";
@@ -23,6 +24,7 @@ function usedRole(look: LookSummary, itemId: string): string {
 function ItemDetailBody({ item, onEdit, onCrop, onClose }: { item: ItemDetail; onEdit: () => void; onCrop: () => void; onClose: () => void }) {
   const { busy, error, run } = useBusy();
   const flip = useChangePulse(item.owned, OWN_FLIP_MS);
+  const [zoomed, setZoomed] = useState(false);
 
   const toggleOwned = () =>
     run(async () => {
@@ -70,7 +72,13 @@ function ItemDetailBody({ item, onEdit, onCrop, onClose }: { item: ItemDetail; o
   return (
     <>
       <div className="sheet-top">
-        <ItemThumb item={item} />
+        {item.imageUrl ? (
+          <button type="button" className="thumb-zoom" onClick={() => setZoomed(true)} aria-label="写真を大きく見る">
+            <ItemThumb item={item} />
+          </button>
+        ) : (
+          <ItemThumb item={item} />
+        )}
         <div>
           <div className="item-cat">
             {CATEGORY_LABEL[item.category]}
@@ -129,6 +137,7 @@ function ItemDetailBody({ item, onEdit, onCrop, onClose }: { item: ItemDetail; o
       </div>
       {removedLooks.length > 0 ? <p className="field-note">削除すると、代用の無いコーデからは外れる。</p> : null}
       {keptLooks.length > 0 ? <p className="field-note">代用を入れてあるコーデは、削除しても代用をお手本にして残る。</p> : null}
+      {zoomed && item.imageUrl ? <PhotoViewer src={item.imageUrl} crop={item.crop} alt={item.name} onClose={() => setZoomed(false)} /> : null}
     </>
   );
 }

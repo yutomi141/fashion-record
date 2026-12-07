@@ -20,6 +20,7 @@ type InboxRow = {
   status: InboxStatus;
   version: number;
   created_at: string;
+  merged_into: string | null;
 };
 export type DraftRow = {
   id: string;
@@ -85,7 +86,16 @@ export class InboxService {
       list.push(toDraft(row));
       drafts.set(row.inbox_id, list);
     }
-    return ((inboxResult?.results ?? []) as InboxRow[]).map((row) => ({
+    const rows = (inboxResult?.results ?? []) as InboxRow[];
+    // まとめた側（情報用の 1 枚）は一覧に出さず、写真として使う未整理に付ける
+    const infoShots = new Map<string, { id: string; imageUrl: string | null }[]>();
+    for (const row of rows) {
+      if (row.merged_into === null) continue;
+      const list = infoShots.get(row.merged_into) ?? [];
+      list.push({ id: row.id, imageUrl: imageUrl(row.image_key) });
+      infoShots.set(row.merged_into, list);
+    }
+    return rows.filter((row) => row.merged_into === null).map((row) => ({
       id: row.id,
       imageUrl: imageUrl(row.image_key),
       width: row.width,
@@ -94,6 +104,7 @@ export class InboxService {
       version: row.version,
       createdAt: row.created_at,
       drafts: drafts.get(row.id) ?? [],
+      infoShots: infoShots.get(row.id) ?? [],
     }));
   }
 
@@ -189,21 +200,45 @@ export class InboxService {
       if (again?.status === "discarded") return;
       throw new AppError(409, IMAGE_IN_USE);
     }
-    await new ImageStore(this.images).removeOwned(IMAGE_PREFIX.inbox, [row.image_key]);
+    // まとめてあった情報用の 1 枚も、一緒に破棄する（写真として使われることはない）
+    const { results: infos } = await this.db
+      .prepare("SELECT id, image_key FROM inbox WHERE merged_into = ?1 AND status != 'discarded'")
+      .bind(inboxId)
+      .all<{ id: string; image_key: string | null }>();
+    if (infos.length > 0) {
+      await this.db.batch([
+        this.db.prepare(`UPDATE drafts SET status = 'discarded', updated_at = ${NOW} WHERE status = 'open' AND inbox_id IN (SELECT id FROM inbox WHERE merged_into = ?1)`).bind(inboxId),
+        this.db.prepare("UPDATE inbox SET status = 'discarded', image_key = NULL, version = version + 1 WHERE merged_into = ?1 AND status != 'discarded'").bind(inboxId),
+      ]);
+    }
+    await new ImageStore(this.images).removeOwned(IMAGE_PREFIX.inbox, [row.image_key, ...infos.map((info) => info.image_key)]);
+  }
+
+  // まとめた情報用の 1 枚を、別の未整理に戻す（AI が別の投稿の 1 枚をまとめてしまったとき）
+  async separate(infoId: string): Promise<void> {
+    const row = await this.db.prepare("SELECT merged_into FROM inbox WHERE id = ?1").bind(infoId).first<{ merged_into: string | null }>();
+    if (!row) throw notFound("未整理の画像");
+    if (row.merged_into === null) return;
+    await this.db.prepare("UPDATE inbox SET merged_into = NULL, version = version + 1 WHERE id = ?1").bind(infoId).run();
   }
 
   // AI が登録案の一式を保存する（要件定義書 4.7）。
   // - 更新番号が古い・本人が修正した登録案がある・確定済みの登録案がある場合は拒否する
   // - AI が作った未確定の登録案は、新しい一式で置き換える（増やさない）
   // - 今の登録案と同じ内容なら何も変えずに成功を返す（同じ呼び出しを 2 回しても結果が変わらない）
-  async saveAiDrafts(inboxId: string, expectedVersion: number, payloads: ParsedDraftPayload[]): Promise<SaveDraftsResult> {
+  // infoInboxId は、同じ投稿の、アカウント名などが写ったもう 1 枚の未整理。渡すと、この未整理にまとめる（一覧から消え、写真と登録案はこの未整理のものを使う）
+  async saveAiDrafts(inboxId: string, expectedVersion: number, payloads: ParsedDraftPayload[], infoInboxId: string | null = null): Promise<SaveDraftsResult> {
     const [inboxResult, draftResult] = await this.db.batch([
-      this.db.prepare("SELECT status, version FROM inbox WHERE id = ?1").bind(inboxId),
+      this.db.prepare("SELECT status, version, merged_into FROM inbox WHERE id = ?1").bind(inboxId),
       this.db.prepare(`${DRAFT_SELECT} WHERE d.inbox_id = ?1 AND d.status != 'discarded' ORDER BY d.created_at, d.id`).bind(inboxId),
     ]);
-    const inbox = (inboxResult?.results as { status: InboxStatus; version: number }[] | undefined)?.[0];
+    const inbox = (inboxResult?.results as { status: InboxStatus; version: number; merged_into: string | null }[] | undefined)?.[0];
     if (!inbox) throw notFound("未整理の画像");
     if (inbox.status === "discarded") throw new AppError(409, "破棄した未整理には保存できない");
+    if (inbox.merged_into !== null) {
+      throw new AppError(409, `この未整理は、同じ投稿の別の未整理（${inbox.merged_into}）にまとめてある。登録案はそちらに保存する`);
+    }
+    const info = infoInboxId === null ? null : await this.checkInfoShot(inboxId, infoInboxId);
     const drafts = (draftResult?.results ?? []) as DraftRow[];
     if (drafts.some((d) => d.status === "open" && d.edited_by_owner === 1)) {
       throw new AppError(409, "本人が修正した登録案があるため、この未整理には保存できない（AI は本人の修正を上書きしない）");
@@ -214,7 +249,8 @@ export class InboxService {
 
     const serialized = payloads.map((payload) => JSON.stringify(payload));
     const current = drafts.filter((d) => d.status === "open");
-    if (current.length === serialized.length && current.every((d, i) => d.payload === serialized[i])) {
+    const infoPending = info !== null && info.merged_into !== inboxId;
+    if (!infoPending && current.length === serialized.length && current.every((d, i) => d.payload === serialized[i])) {
       return { inboxId, version: inbox.version, draftIds: current.map((d) => d.id), unchanged: true };
     }
     if (inbox.version !== expectedVersion) {
@@ -238,12 +274,45 @@ export class InboxService {
           .prepare(`INSERT INTO drafts (id, inbox_id, payload, edited_by_owner, created_at, updated_at) SELECT ?3, ?1, ?4, 0, ?5, ?5 WHERE ${versionIs}`)
           .bind(inboxId, expectedVersion, id, serialized[i], new Date(now + i).toISOString()),
       ),
+      // 情報用の 1 枚をまとめる。AI がその 1 枚に作った未確定の登録案は破棄する（本人が修正したものがあれば、先に断っている）
+      ...(infoPending && infoInboxId !== null
+        ? [
+            this.db
+              .prepare(`UPDATE drafts SET status = 'discarded', updated_at = ${NOW} WHERE inbox_id = ?3 AND status = 'open' AND edited_by_owner = 0 AND ${versionIs}`)
+              .bind(inboxId, expectedVersion, infoInboxId),
+            this.db
+              .prepare(`UPDATE inbox SET merged_into = ?1, status = 'waiting', version = version + 1 WHERE id = ?3 AND merged_into IS NULL AND ${versionIs}`)
+              .bind(inboxId, expectedVersion, infoInboxId),
+          ]
+        : []),
       this.db.prepare("UPDATE inbox SET status = 'drafted', version = version + 1 WHERE id = ?1 AND version = ?2").bind(inboxId, expectedVersion),
     ]);
     if (!results.at(-1)?.meta.changes) {
       throw new AppError(409, "保存の途中で、本人か別の AI が先に変更した。get_inbox_image で取り直してから保存する");
     }
     return { inboxId, version: expectedVersion + 1, draftIds, unchanged: false };
+  }
+
+  // まとめる情報用の 1 枚を確かめる。まとめられるのは、まだ登録しておらず、本人が直した登録案も無く、
+  // ほかの未整理にまとめられておらず、自分にもまとめられた 1 枚が無い未整理だけ（2 段にしない）
+  private async checkInfoShot(inboxId: string, infoId: string): Promise<{ merged_into: string | null }> {
+    if (infoId === inboxId) throw new AppError(400, "infoInboxId には、写真として使う未整理とは別の未整理の ID を渡す");
+    const info = await this.db
+      .prepare(
+        `SELECT i.status, i.merged_into,
+           EXISTS (SELECT 1 FROM drafts WHERE inbox_id = i.id AND status = 'open' AND edited_by_owner = 1) AS edited,
+           EXISTS (SELECT 1 FROM inbox c WHERE c.merged_into = i.id) AS has_children
+         FROM inbox i WHERE i.id = ?1`,
+      )
+      .bind(infoId)
+      .first<{ status: InboxStatus; merged_into: string | null; edited: number; has_children: number }>();
+    if (!info) throw notFound("infoInboxId の未整理");
+    if (info.status === "discarded") throw new AppError(409, "infoInboxId の未整理は破棄してある");
+    if (info.status === "registered") throw new AppError(409, "infoInboxId の未整理は登録済みなので、まとめられない");
+    if (info.merged_into !== null && info.merged_into !== inboxId) throw new AppError(409, `infoInboxId の未整理は、すでに別の未整理（${info.merged_into}）にまとめてある`);
+    if (info.has_children) throw new AppError(409, "infoInboxId の未整理には、ほかの 1 枚がまとめてある。写真として使うのはそちらにする");
+    if (info.edited) throw new AppError(409, "infoInboxId の未整理には本人が修正した登録案があるため、まとめない");
+    return { merged_into: info.merged_into };
   }
 
   findDraft(draftId: string): Promise<DraftRow | null> {

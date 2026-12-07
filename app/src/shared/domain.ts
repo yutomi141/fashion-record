@@ -180,6 +180,8 @@ export type InboxEntry = {
   version: number;
   createdAt: string;
   drafts: Draft[];
+  // 同じ投稿の、アカウント名などが写ったもう 1 枚（AI がまとめたもの）。写真と登録案は、この未整理のものを使う
+  infoShots: { id: string; imageUrl: string | null }[];
 };
 
 // タグと、そのタグが付いているコーデの件数。tag は最初に入力された表記

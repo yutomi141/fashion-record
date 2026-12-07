@@ -27,7 +27,7 @@ import { ImageStore } from "./imageStore";
 // テーブルごとの列。書き出しと復元はこの列だけを扱う
 const COLUMNS: Record<BackupTable, readonly string[]> = {
   items: ["id", "category", "subcategory", "brand", "name", "color", "size", "price", "product_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "owned", "created_at"],
-  inbox: ["id", "image_key", "width", "height", "status", "version", "created_at"],
+  inbox: ["id", "image_key", "width", "height", "status", "version", "created_at", "merged_into"],
   drafts: ["id", "inbox_id", "payload", "status", "edited_by_owner", "created_at", "updated_at"],
   looks: ["id", "title", "source_account", "source_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "draft_id", "created_at"],
   look_seasons: ["look_id", "season"],
@@ -72,7 +72,17 @@ const ROW_SCHEMAS = {
     owned: flag,
     created_at: timestamp,
   }),
-  inbox: z.strictObject({ id, image_key: optImageKey, width: int, height: int, status: z.enum(INBOX_STATUSES), version: int, created_at: timestamp }),
+  // merged_into の無い前のファイルは、まとめていない未整理として戻す
+  inbox: z.strictObject({
+    id,
+    image_key: optImageKey,
+    width: int,
+    height: int,
+    status: z.enum(INBOX_STATUSES),
+    version: int,
+    created_at: timestamp,
+    merged_into: id.nullable().default(null),
+  }),
   drafts: z.strictObject({
     id,
     inbox_id: id,
@@ -201,6 +211,11 @@ function checkReferences(data: ValidBackup): void {
   const looks = idsOf(t.looks);
   const broken = (what: string) => new AppError(400, `${what}が、ファイルに無い行を指している`);
   if (t.drafts.some((r) => !inbox.has(String(r.inbox_id)))) throw broken("登録案");
+  // まとめた未整理は、ファイルにある別の未整理を指し、その未整理自身はまとめられていない（2 段にしない）
+  const mergedTargets = new Set(t.inbox.filter((r) => r.merged_into !== null).map((r) => String(r.id)));
+  if (t.inbox.some((r) => r.merged_into !== null && (r.merged_into === r.id || !inbox.has(String(r.merged_into)) || mergedTargets.has(String(r.merged_into))))) {
+    throw broken("まとめた未整理");
+  }
   if (t.looks.some((r) => r.draft_id !== null && !drafts.has(String(r.draft_id)))) throw broken("コーデ");
   for (const table of ["look_seasons", "look_tags", "slots", "worn_photos"] as const) {
     if (t[table].some((r) => !looks.has(String(r.look_id)))) throw broken(TABLE_LABEL[table]);

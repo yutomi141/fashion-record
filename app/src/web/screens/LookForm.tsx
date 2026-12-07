@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { CATEGORIES, CATEGORY_LABEL, type ItemSummary, LIMITS, type LookDetail, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
-import { FilePick, StatusMessage, itemPlain } from "../components/parts";
+import { GarmentShape } from "../components/GarmentShape";
+import { FilePick, ItemThumb, StatusMessage, itemPlain } from "../components/parts";
 import { TagEditor } from "../components/TagEditor";
 import { api, errorText } from "../lib/api";
 import { notifyDataChanged, showToast, useBusy, useLoad } from "../lib/hooks";
@@ -140,6 +141,14 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
               {choices.map((item) => (
                 <label key={item.id}>
                   <input type="checkbox" checked={selected.includes(item.id)} onChange={() => toggleItem(item.id)} />
+                  {/* 写真の無いアイテムは、種類の影絵を置く */}
+                  {item.imageUrl ? (
+                    <ItemThumb item={item} />
+                  ) : (
+                    <div className="thumb shape" aria-hidden>
+                      <GarmentShape category={item.category} />
+                    </div>
+                  )}
                   <span>
                     {itemPlain(item)}
                     <small>

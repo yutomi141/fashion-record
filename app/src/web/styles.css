@@ -90,7 +90,7 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 }
 .season-art-clip img { width: 100%; height: 100%; object-fit: cover; object-position: center 78%; animation: season-art-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 @keyframes season-art-in { from { opacity: 0; transform: scale(1.04); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .season-art-clip img { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .season-art-clip img, .photo-viewer { animation: none; } }
 /* 設定への入口。めったに使わないので目立たせず、押せる広さだけ取る */
 .head-line { display: flex; align-items: center; justify-content: space-between; }
 .head-link { font-size: 12px; color: var(--ink-2); padding: 8px 0 8px 16px; margin: -8px 0; }
@@ -239,9 +239,11 @@ nav.tabs .add { flex: 0 0 46px; width: 46px; height: 46px; padding: 0; border-ra
 .file-pick.disabled { opacity: 0.55; cursor: default; }
 .file-pick input, .quiet-box input, .visually-hidden { position: absolute; opacity: 0; width: 1px; height: 1px; overflow: hidden; }
 .file-name { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; min-width: 0; }
-.choose { max-height: 260px; overflow-y: auto; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin-bottom: 8px; }
-.choose label { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 13px; }
+.choose { max-height: 360px; overflow-y: auto; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin-bottom: 8px; }
+.choose label { display: grid; grid-template-columns: 20px 44px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 13px; }
 .choose label:last-child { border-bottom: 0; }
+.choose .thumb { width: 44px; height: 52px; }
+.choose .thumb.shape { padding: 7px; }
 .choose small { color: var(--ink-3); display: block; font-size: 11px; }
 .menu { margin-top: 6px; }
 .menu button { display: block; width: 100%; text-align: left; padding: 14px 0; border-bottom: 1px solid var(--rule); font-weight: 700; font-size: 15px; }
@@ -253,6 +255,15 @@ nav.tabs .add { flex: 0 0 46px; width: 46px; height: 46px; padding: 0; border-ra
 .any-owned-mark { width: 52px; height: 62px; border-radius: var(--photo-radius); border: 1.5px dashed var(--indigo); color: var(--indigo); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
 .sheet-top { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 4px; }
 .sheet-top .thumb { width: 96px; height: 116px; }
+/* 押すと写真を大きく出すサムネイル */
+.thumb-zoom { display: block; padding: 0; border-radius: var(--photo-radius); cursor: zoom-in; }
+.thumb-zoom:active .thumb { transform: scale(0.97); }
+.thumb-zoom .thumb { transition: transform 0.15s; }
+/* 写真を画面いっぱいに出す。地は白（暗い画面にしない） */
+.photo-viewer { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 10px; width: 100%; padding: calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 18px); background: var(--ground); cursor: zoom-out; animation: photo-viewer-in 0.24s var(--spring); }
+.photo-viewer-frame { display: block; min-height: 0; }
+.photo-viewer-note { font-size: 12px; color: var(--ink-3); text-align: center; }
+@keyframes photo-viewer-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
 .sheet-top h3 { font-size: 16px; line-height: 1.4; }
 .sheet-top .status { margin-top: 10px; }
 .used { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
@@ -441,3 +452,9 @@ img.cropped.contain { object-fit: contain; }
 
 /* コーデの詳細の「＋ アイテムを足す」。枠の並びのすぐ下に、枠の左の線にそろえて置く */
 .link.add-slot { display: inline-block; margin: 14px 0 0; padding: 6px 0; font-weight: 600; }
+
+/* 未整理: AI がまとめた、同じ投稿のもう 1 枚（アカウント名を読んだ 1 枚）。小さく添えて、写真として使う 1 枚より前に出さない */
+.info-shot { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; align-items: start; margin: 12px 0 4px; padding: 10px; border-radius: var(--photo-radius); background: var(--surface); }
+.info-shot img, .info-shot .no-image { width: 56px; height: 100px; object-fit: cover; border-radius: 6px; }
+.info-shot-text { font-size: 12px; color: var(--ink-2); margin: 0 0 4px; }
+.info-shot .link.quiet { margin-left: 0; font-size: 12px; padding: 4px 0; }
