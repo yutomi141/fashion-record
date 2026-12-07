@@ -1,0 +1,77 @@
+import type { Draft, DraftPayload, InboxStatus } from "../../shared/domain";
+
+export type InboxOverviewRow = {
+  id: string;
+  status: InboxStatus;
+  version: number;
+  width: number;
+  height: number;
+  createdAt: string;
+  openDrafts: number;
+  editedByOwner: boolean;
+};
+
+export type InboxImageRow = {
+  id: string;
+  image_key: string | null;
+  status: InboxStatus;
+  version: number;
+  width: number;
+  height: number;
+};
+
+type OverviewDbRow = Omit<InboxOverviewRow, "editedByOwner" | "createdAt" | "openDrafts"> & {
+  created_at: string;
+  open_drafts: number;
+  edited_by_owner: number;
+};
+
+// 未整理の読み取り（AI のツール向け）
+export class InboxQueries {
+  constructor(private readonly db: D1Database) {}
+
+  // 状態ごとの件数と、読み取り待ち・登録案ありの未整理（古い順、上限まで）。登録済みと破棄は一覧に含めない
+  async overview(limit: number): Promise<{ counts: Record<InboxStatus, number>; entries: InboxOverviewRow[] }> {
+    const [countResult, entryResult] = await this.db.batch([
+      this.db.prepare("SELECT status, COUNT(*) AS n FROM inbox GROUP BY status"),
+      this.db
+        .prepare(
+          `SELECT i.id, i.status, i.version, i.width, i.height, i.created_at,
+             (SELECT COUNT(*) FROM drafts d WHERE d.inbox_id = i.id AND d.status = 'open') AS open_drafts,
+             EXISTS (SELECT 1 FROM drafts d WHERE d.inbox_id = i.id AND d.status = 'open' AND d.edited_by_owner = 1) AS edited_by_owner
+           FROM inbox i WHERE i.status IN ('waiting', 'drafted')
+           ORDER BY i.created_at, i.id LIMIT ?1`,
+        )
+        .bind(limit),
+    ]);
+    const counts: Record<InboxStatus, number> = { waiting: 0, drafted: 0, registered: 0, discarded: 0 };
+    for (const row of (countResult?.results ?? []) as { status: InboxStatus; n: number }[]) counts[row.status] = row.n;
+    const entries = ((entryResult?.results ?? []) as OverviewDbRow[]).map((row) => ({
+      id: row.id,
+      status: row.status,
+      version: row.version,
+      width: row.width,
+      height: row.height,
+      createdAt: row.created_at,
+      openDrafts: row.open_drafts,
+      editedByOwner: row.edited_by_owner === 1,
+    }));
+    return { counts, entries };
+  }
+
+  // 未整理 1 枚と、その未確定の登録案
+  async withOpenDrafts(id: string): Promise<{ inbox: InboxImageRow; drafts: Pick<Draft, "id" | "editedByOwner" | "payload">[] } | null> {
+    const [inboxResult, draftResult] = await this.db.batch([
+      this.db.prepare("SELECT id, image_key, status, version, width, height FROM inbox WHERE id = ?1").bind(id),
+      this.db.prepare("SELECT id, edited_by_owner, payload FROM drafts WHERE inbox_id = ?1 AND status = 'open' ORDER BY created_at, id").bind(id),
+    ]);
+    const inbox = ((inboxResult?.results ?? []) as InboxImageRow[])[0];
+    if (!inbox) return null;
+    const drafts = ((draftResult?.results ?? []) as { id: string; edited_by_owner: number; payload: string }[]).map((row) => ({
+      id: row.id,
+      editedByOwner: row.edited_by_owner === 1,
+      payload: JSON.parse(row.payload) as DraftPayload,
+    }));
+    return { inbox, drafts };
+  }
+}

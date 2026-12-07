@@ -13,8 +13,8 @@
   "send_metrics": false,
   "assets": {
     "not_found_handling": "single-page-application",
-    // 画面のファイルより先に Worker が受けるアドレス。AI 向け（/mcp、/.well-known、/oauth）と認可画面を含む
-    "run_worker_first": ["/api/*", "/img/*", "/mcp", "/mcp/*", "/authorize", "/oauth/*", "/.well-known/*"]
+    // 画面のファイルより先に Worker が受けるアドレス。AI 向け（/mcp、/.well-known、/oauth、/shared）と認可画面を含む
+    "run_worker_first": ["/api/*", "/img/*", "/mcp", "/mcp/*", "/authorize", "/oauth/*", "/.well-known/*", "/shared/*"]
   },
   "d1_databases": [
     {

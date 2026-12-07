@@ -163,8 +163,49 @@ function pickItem(row: Record<string, unknown>, prefix: string): Item | null {
   return toItem(plain as ItemRow);
 }
 
+// 検索（AI のツール）の結果のコーデ。枠ごとのお手本・代用を含む
+export type LookSearchHit = LookBase & { sourceAccount: string | null; sourceUrl: string | null; slots: Slot[] };
+export type LookSearch = { season: Season | null; filter: LookFilter; title: string | null; limit: number };
+
+// LIKE の特別な文字（% と _）を、そのままの文字として探せるようにする
+export const likePattern = (text: string | null): string | null => (text ? `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null);
+
 export class LookQueries {
   constructor(private readonly db: D1Database) {}
+
+  // 季節・揃い具合・名前の一部で探す。件数の合計と、上限までのコーデ（枠つき）を返す。
+  // 枠は、出すコーデの分を 1 回の問い合わせでまとめて取る
+  async search({ season, filter, title, limit }: LookSearch): Promise<{ total: number; looks: LookSearchHit[] }> {
+    const where = `
+      WHERE (?1 IS NULL OR EXISTS (SELECT 1 FROM look_seasons s WHERE s.look_id = l.id AND s.season = ?1))
+        AND (?3 IS NULL OR l.title LIKE ?3 ESCAPE '\\')
+      GROUP BY l.id
+      ${PROGRESS_HAVING}`;
+    const pattern = likePattern(title);
+    const [countResult, lookResult] = await this.db.batch([
+      this.db.prepare(`SELECT COUNT(*) AS n FROM (${LOOK_SELECT} ${where})`).bind(season, filter, pattern),
+      this.db.prepare(`${LOOK_SELECT} ${where} ${LOOK_ORDER} LIMIT ?4`).bind(season, filter, pattern, limit),
+    ]);
+    const total = ((countResult?.results ?? []) as { n: number }[])[0]?.n ?? 0;
+    const rows = (lookResult?.results ?? []) as LookRow[];
+    if (rows.length === 0) return { total, looks: [] };
+    const slotRows = await this.db
+      .prepare(`${SLOT_SELECT} WHERE sl.look_id IN (SELECT value FROM json_each(?1)) ORDER BY sl.look_id, sl.position`)
+      .bind(JSON.stringify(rows.map((row) => row.id)))
+      .all<Record<string, unknown>>();
+    const slots = new Map<string, Slot[]>();
+    for (const row of slotRows.results) {
+      const item = pickItem(row, "i_");
+      if (!item) continue;
+      const list = slots.get(String(row.look_id)) ?? [];
+      list.push({ id: String(row.slot_id), position: Number(row.position), item, substitute: pickItem(row, "s_") });
+      slots.set(String(row.look_id), list);
+    }
+    return {
+      total,
+      looks: rows.map((row) => ({ ...toSummary(row), sourceAccount: row.source_account, sourceUrl: row.source_url, slots: slots.get(row.id) ?? [] })),
+    };
+  }
 
   // 一覧。揃い具合は 1 回の問い合わせで集計し、絵の材料（枠とアイテム）は、
   // 一覧に出るコーデの分を 1 回の問い合わせでまとめて取る。コーデごとに問い合わせない

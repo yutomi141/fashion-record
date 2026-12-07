@@ -1,5 +1,7 @@
 import type { Category, Item, ItemDetail, ItemSummary, OwnershipFilter } from "../../shared/domain";
-import { ITEM_SELECT, type ItemRow, LookQueries, toItem } from "./lookQueries";
+import { ITEM_SELECT, type ItemRow, LookQueries, likePattern, toItem } from "./lookQueries";
+
+export type ItemSearch = { brand: string | null; name: string | null; category: Category | null; owned: boolean | null; limit: number };
 
 type ItemSummaryRow = ItemRow & { look_count: number };
 
@@ -29,6 +31,22 @@ export class ItemQueries {
       .bind(category, OWNED_VALUE[ownership])
       .all<ItemSummaryRow>();
     return results.map((row) => ({ ...toItem(row), lookCount: row.look_count }));
+  }
+
+  // ブランド・名前の一部・種類・所有で探す（AI のツール）。件数の合計と、上限までのアイテムを返す
+  async search({ brand, name, category, owned, limit }: ItemSearch): Promise<{ total: number; items: Item[] }> {
+    const where = `
+      WHERE (?1 IS NULL OR brand LIKE ?1 ESCAPE '\\') AND (?2 IS NULL OR name LIKE ?2 ESCAPE '\\')
+        AND (?3 IS NULL OR category = ?3) AND (?4 IS NULL OR owned = ?4)`;
+    const params = [likePattern(brand), likePattern(name), category, owned === null ? null : owned ? 1 : 0];
+    const [countResult, itemResult] = await this.db.batch([
+      this.db.prepare(`SELECT COUNT(*) AS n FROM items ${where}`).bind(...params),
+      this.db.prepare(`${ITEM_SELECT} ${where} ORDER BY created_at DESC, id LIMIT ?5`).bind(...params, limit),
+    ]);
+    return {
+      total: ((countResult?.results ?? []) as { n: number }[])[0]?.n ?? 0,
+      items: ((itemResult?.results ?? []) as ItemRow[]).map(toItem),
+    };
   }
 
   async find(id: string): Promise<Item | null> {

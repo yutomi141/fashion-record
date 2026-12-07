@@ -30,10 +30,32 @@ export type DraftRow = {
   look_id: string | null;
 };
 
+// AI の保存の結果
+export type SaveDraftsResult = { inboxId: string; version: number; draftIds: string[]; unchanged: boolean };
+
 // 登録案と、その登録案から作ったコーデの ID を一緒に取る
 const DRAFT_SELECT = `
   SELECT d.id, d.inbox_id, d.payload, d.status, d.edited_by_owner, l.id AS look_id
   FROM drafts d LEFT JOIN looks l ON l.draft_id = d.id`;
+
+const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+// 未整理の状態を、登録案の状態から決め直す（要件定義書 4.6）。更新番号も進める。
+// - 未確定の登録案が残っている → 登録案あり
+// - 残っておらず、確定したものが 1 件以上 → 登録済み
+// - どちらも無い → 読み取り待ち
+// 破棄した未整理は、破棄のまま
+export const REFRESH_INBOX_SQL = `
+  UPDATE inbox SET version = version + 1,
+    status = CASE
+      WHEN status = 'discarded' THEN 'discarded'
+      WHEN EXISTS (SELECT 1 FROM drafts WHERE inbox_id = ?1 AND status = 'open') THEN 'drafted'
+      WHEN EXISTS (SELECT 1 FROM drafts WHERE inbox_id = ?1 AND status = 'confirmed') THEN 'registered'
+      ELSE 'waiting'
+    END
+  WHERE id = ?1`;
+
+const IMAGE_IN_USE = "この画像から登録したコーデがあるため、破棄できない（画像はコーデの写真として使っている）";
 
 function toDraft(row: DraftRow): Draft {
   return {
@@ -93,13 +115,14 @@ export class InboxService {
     const inbox = await this.db.prepare("SELECT status FROM inbox WHERE id = ?1").bind(inboxId).first<{ status: InboxStatus }>();
     if (!inbox) throw notFound("未整理の画像");
     if (inbox.status === "discarded") throw new AppError(409, "破棄した画像には登録案を作れない");
+    await this.assertReferences([payload], { items: false });
 
     const id = crypto.randomUUID();
     await this.db.batch([
       this.db
         .prepare("INSERT INTO drafts (id, inbox_id, payload, edited_by_owner) VALUES (?1, ?2, ?3, 1)")
         .bind(id, inboxId, JSON.stringify(payload)),
-      this.db.prepare("UPDATE inbox SET status = 'drafted', version = version + 1 WHERE id = ?1").bind(inboxId),
+      this.db.prepare(REFRESH_INBOX_SQL).bind(inboxId),
     ]);
     return { id };
   }
@@ -109,17 +132,147 @@ export class InboxService {
     const draft = await this.findDraft(draftId);
     if (!draft) throw notFound("登録案");
     if (draft.status !== "open") throw new AppError(409, "確定または破棄した登録案は修正できない");
-    await this.db.batch([
+    await this.assertReferences([payload], { items: false });
+    const [updated] = await this.db.batch([
       this.db
-        .prepare(
-          "UPDATE drafts SET payload = ?2, edited_by_owner = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1 AND status = 'open'",
-        )
+        .prepare(`UPDATE drafts SET payload = ?2, edited_by_owner = 1, updated_at = ${NOW} WHERE id = ?1 AND status = 'open'`)
         .bind(draftId, JSON.stringify(payload)),
       this.db.prepare("UPDATE inbox SET version = version + 1 WHERE id = ?1").bind(draft.inbox_id),
     ]);
+    if (!updated?.meta.changes) throw new AppError(409, "確定または破棄した登録案は修正できない");
+  }
+
+  // 登録案 1 件を破棄する。未整理の状態は、残りの登録案から決め直す。
+  // すでに破棄してあれば何もしない（同じ操作を 2 回しても結果は同じ）
+  async discardDraft(draftId: string): Promise<void> {
+    const draft = await this.findDraft(draftId);
+    if (!draft) throw notFound("登録案");
+    if (draft.status === "discarded") return;
+    if (draft.status === "confirmed") throw new AppError(409, "登録した登録案は破棄できない。コーデを削除する場合は、コーデの画面から行う");
+    const [discarded] = await this.db.batch([
+      this.db.prepare(`UPDATE drafts SET status = 'discarded', updated_at = ${NOW} WHERE id = ?1 AND status = 'open'`).bind(draftId),
+      this.db.prepare(REFRESH_INBOX_SQL).bind(draft.inbox_id),
+    ]);
+    if (!discarded?.meta.changes) {
+      const again = await this.findDraft(draftId);
+      if (again?.status !== "discarded") throw new AppError(409, "登録した登録案は破棄できない");
+    }
+  }
+
+  // 未整理 1 枚を破棄する。未確定の登録案もすべて破棄し、元の画像を消す。
+  // 確定したコーデ（やそのアイテム）がこの画像を使っている場合は、何も変えずに 409 を返す
+  async discardInbox(inboxId: string): Promise<void> {
+    const row = await this.db
+      .prepare(
+        `SELECT i.status, i.image_key,
+           EXISTS (SELECT 1 FROM drafts WHERE inbox_id = i.id AND status = 'confirmed')
+             OR EXISTS (SELECT 1 FROM looks WHERE image_key = i.image_key)
+             OR EXISTS (SELECT 1 FROM items WHERE image_key = i.image_key) AS in_use
+         FROM inbox i WHERE i.id = ?1`,
+      )
+      .bind(inboxId)
+      .first<{ status: InboxStatus; image_key: string | null; in_use: number }>();
+    if (!row) throw notFound("未整理の画像");
+    if (row.status === "discarded") return;
+    if (row.in_use) throw new AppError(409, IMAGE_IN_USE);
+
+    // 確かめた後に確定された場合に備えて、同じ条件を更新の中でも確かめる
+    const notConfirmed = "NOT EXISTS (SELECT 1 FROM drafts WHERE inbox_id = ?1 AND status = 'confirmed')";
+    const [, updated] = await this.db.batch([
+      this.db.prepare(`UPDATE drafts SET status = 'discarded', updated_at = ${NOW} WHERE inbox_id = ?1 AND status = 'open' AND ${notConfirmed}`).bind(inboxId),
+      this.db
+        .prepare(`UPDATE inbox SET status = 'discarded', image_key = NULL, version = version + 1 WHERE id = ?1 AND status != 'discarded' AND ${notConfirmed}`)
+        .bind(inboxId),
+    ]);
+    if (!updated?.meta.changes) {
+      const again = await this.db.prepare("SELECT status FROM inbox WHERE id = ?1").bind(inboxId).first<{ status: InboxStatus }>();
+      if (again?.status === "discarded") return;
+      throw new AppError(409, IMAGE_IN_USE);
+    }
+    await new ImageStore(this.images).removeOwned(IMAGE_PREFIX.inbox, [row.image_key]);
+  }
+
+  // AI が登録案の一式を保存する（要件定義書 4.7）。
+  // - 更新番号が古い・本人が修正した登録案がある・確定済みの登録案がある場合は拒否する
+  // - AI が作った未確定の登録案は、新しい一式で置き換える（増やさない）
+  // - 今の登録案と同じ内容なら何も変えずに成功を返す（同じ呼び出しを 2 回しても結果が変わらない）
+  async saveAiDrafts(inboxId: string, expectedVersion: number, payloads: ParsedDraftPayload[]): Promise<SaveDraftsResult> {
+    const [inboxResult, draftResult] = await this.db.batch([
+      this.db.prepare("SELECT status, version FROM inbox WHERE id = ?1").bind(inboxId),
+      this.db.prepare(`${DRAFT_SELECT} WHERE d.inbox_id = ?1 AND d.status != 'discarded' ORDER BY d.created_at, d.id`).bind(inboxId),
+    ]);
+    const inbox = (inboxResult?.results as { status: InboxStatus; version: number }[] | undefined)?.[0];
+    if (!inbox) throw notFound("未整理の画像");
+    if (inbox.status === "discarded") throw new AppError(409, "破棄した未整理には保存できない");
+    const drafts = (draftResult?.results ?? []) as DraftRow[];
+    if (drafts.some((d) => d.status === "open" && d.edited_by_owner === 1)) {
+      throw new AppError(409, "本人が修正した登録案があるため、この未整理には保存できない（AI は本人の修正を上書きしない）");
+    }
+    if (drafts.some((d) => d.status === "confirmed")) {
+      throw new AppError(409, "登録済みのコーデがある未整理には保存できない（登録案の確定は本人がアプリで行う）");
+    }
+
+    const serialized = payloads.map((payload) => JSON.stringify(payload));
+    const current = drafts.filter((d) => d.status === "open");
+    if (current.length === serialized.length && current.every((d, i) => d.payload === serialized[i])) {
+      return { inboxId, version: inbox.version, draftIds: current.map((d) => d.id), unchanged: true };
+    }
+    if (inbox.version !== expectedVersion) {
+      throw new AppError(
+        409,
+        `更新番号が古い（渡した番号 ${expectedVersion}、今の番号 ${inbox.version}）。本人か別の AI が先に変更した。get_inbox_image で取り直してから保存する`,
+      );
+    }
+    await this.assertReferences(payloads, { items: true });
+
+    // どの文も「更新番号が渡した番号のまま」を条件にする。1 つの batch（トランザクション）なので、
+    // 途中で誰かが変更していれば、どの文も何もしない
+    const versionIs = "(SELECT version FROM inbox WHERE id = ?1) = ?2";
+    const draftIds = payloads.map(() => crypto.randomUUID());
+    // 登録案は作成日時の順に並ぶので、AI が渡した順に 1 ミリ秒ずつずらして並びを保つ
+    const now = Date.now();
+    const results = await this.db.batch([
+      this.db.prepare(`DELETE FROM drafts WHERE inbox_id = ?1 AND status = 'open' AND edited_by_owner = 0 AND ${versionIs}`).bind(inboxId, expectedVersion),
+      ...draftIds.map((id, i) =>
+        this.db
+          .prepare(`INSERT INTO drafts (id, inbox_id, payload, edited_by_owner, created_at, updated_at) SELECT ?3, ?1, ?4, 0, ?5, ?5 WHERE ${versionIs}`)
+          .bind(inboxId, expectedVersion, id, serialized[i], new Date(now + i).toISOString()),
+      ),
+      this.db.prepare("UPDATE inbox SET status = 'drafted', version = version + 1 WHERE id = ?1 AND version = ?2").bind(inboxId, expectedVersion),
+    ]);
+    if (!results.at(-1)?.meta.changes) {
+      throw new AppError(409, "保存の途中で、本人か別の AI が先に変更した。get_inbox_image で取り直してから保存する");
+    }
+    return { inboxId, version: expectedVersion + 1, draftIds, unchanged: false };
   }
 
   findDraft(draftId: string): Promise<DraftRow | null> {
     return this.db.prepare(`${DRAFT_SELECT} WHERE d.id = ?1`).bind(draftId).first<DraftRow>();
+  }
+
+  // 登録案が指す登録済みのアイテムと、取り込んだ商品画像が、実際にあることを確かめる。
+  // 本人の登録案は、アイテムが後で消えても確定のときに理由つきで止まるので、商品画像だけを確かめる
+  private async assertReferences(payloads: ParsedDraftPayload[], check: { items: boolean }): Promise<void> {
+    const itemIds = new Set<string>();
+    const imageKeys = new Set<string>();
+    for (const payload of payloads) {
+      for (const item of payload.items) {
+        if ("existingItemId" in item) {
+          if (check.items) itemIds.add(item.existingItemId);
+        }
+        else if (item.imageKey) imageKeys.add(item.imageKey);
+      }
+    }
+    if (itemIds.size === 0 && imageKeys.size === 0) return;
+    const [itemResult, imageResult] = await this.db.batch([
+      this.db.prepare("SELECT id FROM items WHERE id IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...itemIds])),
+      this.db.prepare("SELECT image_key FROM product_images WHERE image_key IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...imageKeys])),
+    ]);
+    const foundItems = new Set(((itemResult?.results ?? []) as { id: string }[]).map((r) => r.id));
+    const missingItem = [...itemIds].find((id) => !foundItems.has(id));
+    if (missingItem) throw new AppError(409, `登録済みのアイテム「${missingItem}」が見つからない。search_items か一覧で ID を確かめる`);
+    const foundImages = new Set(((imageResult?.results ?? []) as { image_key: string }[]).map((r) => r.image_key));
+    const missingImage = [...imageKeys].find((key) => !foundImages.has(key));
+    if (missingImage) throw new AppError(409, `商品画像「${missingImage}」は取り込まれていない。import_product_image が返したキーを使う`);
   }
 }

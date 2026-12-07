@@ -2,7 +2,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { AppError } from "../errors";
-import { TOOLS, type Tool } from "./tools";
+import { TOOLS, type Tool, type ToolContext, ToolOutput } from "./tools";
 
 // /mcp の本体。Streamable HTTP で、セッションに状態を持たない。
 // 呼び出しごとに新しいサーバーを作るので、AI が毎回つなぎ直しても同じように動く（要件定義書 7.2）
@@ -35,12 +35,21 @@ export function listToolsPage(tools: Tool[], cursor: string | undefined, pageSiz
   };
 }
 
+type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
 // ツールの失敗は、通信の失敗ではなく、結果の isError で返す
-export async function callTool(tools: Tool[], name: string, args: Record<string, unknown>, env: Env) {
+export async function callTool(tools: Tool[], name: string, args: Record<string, unknown>, context: ToolContext) {
   const tool = tools.find((t) => t.name === name);
   if (!tool) return { isError: true, content: [{ type: "text" as const, text: `ツール「${name}」は無い` }] };
   try {
-    const result = await tool.run(args, env);
+    const result = await tool.run(args, context);
+    if (result instanceof ToolOutput) {
+      const content: ToolContent[] = [
+        { type: "text", text: JSON.stringify(result.data) },
+        ...result.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType })),
+      ];
+      return { content };
+    }
     return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
   } catch (e) {
     if (e instanceof AppError) return { isError: true, content: [{ type: "text" as const, text: e.message }] };
@@ -49,11 +58,11 @@ export async function callTool(tools: Tool[], name: string, args: Record<string,
   }
 }
 
-function buildServer(env: Env): Server {
+function buildServer(context: ToolContext): Server {
   const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async (request) => listToolsPage(TOOLS, request.params?.cursor));
   server.setRequestHandler(CallToolRequestSchema, async (request) =>
-    callTool(TOOLS, request.params.name, request.params.arguments ?? {}, env),
+    callTool(TOOLS, request.params.name, request.params.arguments ?? {}, context),
   );
   return server;
 }
@@ -67,7 +76,9 @@ export const mcpHandler = {
         headers: { Allow: "POST", "Content-Type": "application/json" },
       });
     }
-    const server = buildServer(env);
+    // 短時間 URL に使う、公開しているアドレス（oauth.ts の publicOrigin と同じ決め方）
+    const origin = env.PUBLIC_ORIGIN ?? new URL(request.url).origin;
+    const server = buildServer({ env, origin });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     const response = await transport.handleRequest(request);

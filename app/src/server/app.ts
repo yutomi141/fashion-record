@@ -10,6 +10,7 @@ import { slotRoutes } from "./routes/slots";
 import { ApiKeyService } from "./services/apiKeyService";
 import { ConfirmDraft } from "./services/confirmDraft";
 import { InboxService } from "./services/inboxService";
+import { SHARED_IMAGE_PATH, usableSecret, verifySharedImage } from "./services/sharedImageUrl";
 import { draftPayloadSchema, firstIssue } from "./validation";
 
 // 配信する画像のキーは、このサーバーが付けた形だけを通す
@@ -82,6 +83,17 @@ app.post("/api/inbox/:id/drafts", async (c) => {
   return c.json(await inboxService(c.env).createDraft(c.req.param("id"), payload), 201);
 });
 
+// 未整理 1 枚の破棄。未確定の登録案もすべて破棄し、元の画像を消す
+app.post("/api/inbox/:id/discard", async (c) => {
+  await inboxService(c.env).discardInbox(c.req.param("id"));
+  return c.json({ ok: true });
+});
+
+app.post("/api/drafts/:id/discard", async (c) => {
+  await inboxService(c.env).discardDraft(c.req.param("id"));
+  return c.json({ ok: true });
+});
+
 app.put("/api/drafts/:id", async (c) => {
   const payload = parseDraftPayload(await readJson(c.req.raw));
   await inboxService(c.env).updateDraft(c.req.param("id"), payload);
@@ -109,6 +121,26 @@ app.get("/img/:kind/:id", async (c) => {
       "Content-Type": object.httpMetadata?.contentType ?? "application/octet-stream",
       "Cache-Control": IMAGE_CACHE,
       "X-Content-Type-Options": "nosniff",
+    },
+  });
+});
+
+// 未整理の画像の短時間 URL（要件定義書 7.3）。本人確認（ownerGuard）の外に置き、署名を鍵の代わりにする。
+// 期限切れ・署名の不一致・対象の違いは 403
+app.get(`${SHARED_IMAGE_PATH}/:id`, async (c) => {
+  const id = c.req.param("id");
+  const failure = await verifySharedImage(usableSecret(c.env), id, c.req.query("exp"), c.req.query("sig"));
+  if (failure) return c.json({ error: failure }, 403);
+  const row = await c.env.DB.prepare("SELECT image_key FROM inbox WHERE id = ?1 AND status != 'discarded'").bind(id).first<{ image_key: string | null }>();
+  const object = row?.image_key ? await c.env.IMAGES.get(row.image_key) : null;
+  if (!object) throw notFound("画像");
+  return new Response(object.body, {
+    headers: {
+      "Content-Type": object.httpMetadata?.contentType ?? "application/octet-stream",
+      // 期限のある URL なので、共有のキャッシュに残さない
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
     },
   });
 });

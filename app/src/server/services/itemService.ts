@@ -85,7 +85,7 @@ export class ItemService {
       if (!result.meta.changes) throw notFound("アイテム");
       return key;
     });
-    await this.store.removeOwned(IMAGE_PREFIX.item, [before]);
+    await this.removeUnusedImage(before);
     return { imageUrl: imageUrl(key) ?? "" };
   }
 
@@ -95,7 +95,22 @@ export class ItemService {
       .prepare("UPDATE items SET image_key = NULL, crop_x = NULL, crop_y = NULL, crop_w = NULL, crop_h = NULL WHERE id = ?1")
       .bind(id)
       .run();
-    await this.store.removeOwned(IMAGE_PREFIX.item, [before]);
+    await this.removeUnusedImage(before);
+  }
+
+  // アイテムが持ち主の写真（items/）を消す。ただし、取り込んだ商品画像（product_images が持ち主）と、
+  // ほかのアイテムがまだ使っている画像は消さない（同じ商品画像を複数のアイテムで使うことがあるため）
+  private async removeUnusedImage(key: string | null): Promise<void> {
+    if (!key) return;
+    const used = await this.db
+      .prepare(
+        `SELECT EXISTS (SELECT 1 FROM product_images WHERE image_key = ?1)
+           OR EXISTS (SELECT 1 FROM items WHERE image_key = ?1) AS used`,
+      )
+      .bind(key)
+      .first<{ used: number }>();
+    if (used?.used) return;
+    await this.store.removeOwned(IMAGE_PREFIX.item, [key]);
   }
 
   private async imageKeyOf(id: string): Promise<string | null> {
@@ -118,7 +133,7 @@ export class ItemService {
         this.db.prepare("UPDATE slots SET substitute_item_id = NULL WHERE substitute_item_id = ?1").bind(id),
         this.db.prepare("DELETE FROM items WHERE id = ?1").bind(id),
       ]);
-      await this.store.removeOwned(IMAGE_PREFIX.item, [row.image_key]);
+      await this.removeUnusedImage(row.image_key);
       return { clearedSubstitutes: cleared?.meta.changes ?? 0 };
     } catch (e) {
       // 確かめた後にお手本として使われた場合は、外部キーの違反として batch 全体が取り消される

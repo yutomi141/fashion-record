@@ -14,6 +14,8 @@ declare global {
     OWNER_EMAIL?: string;
     // 公開しているアドレス（例: https://fukulog.example.workers.dev）。未設定ならリクエストのアドレスを使う
     PUBLIC_ORIGIN?: string;
+    // 未整理の画像の短時間 URL（/shared/images/*）の署名の鍵。32 文字以上。未設定なら URL を発行しない
+    IMAGE_URL_SECRET?: string;
   }
   namespace Cloudflare {
     interface Env {
@@ -22,6 +24,7 @@ declare global {
       ACCESS_AUD?: string;
       OWNER_EMAIL?: string;
       PUBLIC_ORIGIN?: string;
+      IMAGE_URL_SECRET?: string;
     }
   }
 }

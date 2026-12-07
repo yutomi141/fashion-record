@@ -39,6 +39,8 @@ export const LIMITS = {
   url: 500,
   price: 9_999_999,
   itemsPerLook: 12,
+  // 1 枚の未整理に、AI が一度に保存できる登録案の数
+  draftsPerSave: 6,
   uploadBytes: 8 * 1024 * 1024,
   imageSide: 10_000,
 } as const;
@@ -62,6 +64,8 @@ export type NewItemInput = {
   price?: number | null;
   productUrl?: string | null;
   crop?: Rect | null;
+  // 商品画像の取り込み（AI のツール）で保存した画像のキー（items/<uuid>）。確定のときにアイテムの画像になる
+  imageKey?: string | null;
 };
 // 登録案の中のアイテム。登録済みのアイテムを指すか、新しいアイテムの内容を持つ
 export type DraftItem = { existingItemId: string } | NewItemInput;
@@ -190,4 +194,7 @@ export type ConnectionsResponse = { mcpUrl: string; keys: ApiKeySummary[]; grant
 export const IMAGE_PREFIX = { inbox: "inbox", look: "looks", item: "items", worn: "worn" } as const;
 export type ImagePrefix = (typeof IMAGE_PREFIX)[keyof typeof IMAGE_PREFIX];
 
-export const imageUrl = (key: string | null): string | null => (key ? `/img/${key}` : null);
+export const imageUrl = (key: string | null | undefined): string | null => (key ? `/img/${key}` : null);
+
+// 取り込んだ商品画像のキーの形（items/<uuid>）
+export const PRODUCT_IMAGE_KEY = /^items\/[0-9a-f-]{36}$/;

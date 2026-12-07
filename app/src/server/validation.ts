@@ -1,5 +1,14 @@
 import { z } from "zod";
-import { CATEGORIES, type DraftPayload, type ItemInput, LIMITS, type LookUpdateInput, type NewLookInput, SEASONS } from "../shared/domain";
+import {
+  CATEGORIES,
+  type DraftPayload,
+  type ItemInput,
+  LIMITS,
+  type LookUpdateInput,
+  type NewLookInput,
+  PRODUCT_IMAGE_KEY,
+  SEASONS,
+} from "../shared/domain";
 import { AppError } from "./errors";
 
 // 空文字は「未入力」として null にそろえる
@@ -45,9 +54,15 @@ export const seasonsSchema = z
 
 const idSchema = z.string({ error: "アイテムの指定が正しくない" }).min(1, "アイテムの指定が正しくない").max(64, "アイテムの指定が正しくない");
 
-const unit = z.number().min(0).max(1);
+const RECT_MESSAGE = "切り抜き範囲は 0〜1 の割合で入れる";
+const unit = z.number({ error: RECT_MESSAGE }).min(0, RECT_MESSAGE).max(1, RECT_MESSAGE);
 export const rectSchema = z
-  .object({ x: unit, y: unit, w: unit.gt(0), h: unit.gt(0) })
+  .object({
+    x: unit.describe("左端（元の画像の幅に対する割合）"),
+    y: unit.describe("上端（元の画像の高さに対する割合）"),
+    w: unit.gt(0, RECT_MESSAGE).describe("幅（元の画像の幅に対する割合）"),
+    h: unit.gt(0, RECT_MESSAGE).describe("高さ（元の画像の高さに対する割合）"),
+  }, { error: "切り抜き範囲は x・y・w・h で入れる" })
   .refine((r) => r.x + r.w <= 1.0001 && r.y + r.h <= 1.0001, "切り抜き範囲が画像からはみ出している");
 
 // アイテムの項目（登録案の新しいアイテムと、アイテムの作成・更新で共通）
@@ -62,24 +77,44 @@ const itemFields = {
   productUrl: httpsUrl,
 };
 
-const newItemSchema = z.object({ ...itemFields, crop: rectSchema.nullish().transform((v) => v ?? null) });
+const productImageKeySchema = z
+  .string({ error: "商品画像のキーは文字で入れる" })
+  .regex(PRODUCT_IMAGE_KEY, "商品画像のキーは import_product_image が返したもの（items/…）を入れる")
+  .nullish()
+  .transform((v) => v ?? null);
 
-const existingItemSchema = z.object({ existingItemId: z.string().min(1).max(64) }).strict();
+const newItemSchema = z.object({
+  category: itemFields.category.describe("種類: outer（アウター）・tops（トップス）・inner（インナー）・pants（パンツ）・shoes（シューズ）・bag（バッグ）・acc（アクセサリー）"),
+  subcategory: itemFields.subcategory.describe("細目（アクセサリーのネックレス・指輪・帽子など。任意）"),
+  brand: itemFields.brand.describe("ブランド（分からなければ省く）"),
+  name: itemFields.name.describe("商品名。分からなければ「黒のワイドパンツ」のような説明"),
+  color: itemFields.color.describe("色（任意）"),
+  size: itemFields.size.describe("サイズ（任意。同じアイテムの判定には使わない）"),
+  price: itemFields.price.describe("価格（円、0 以上の整数。任意）"),
+  productUrl: itemFields.productUrl.describe("商品ページの URL（任意）"),
+  crop: rectSchema.nullish().transform((v) => v ?? null).describe("元の画像の中で、この商品単体が写っている範囲（任意）"),
+  imageKey: productImageKeySchema.describe("import_product_image が返した商品画像のキー（任意）。確定のときにアイテムの画像になる"),
+});
+
+const existingItemSchema = z
+  .object({ existingItemId: z.string({ error: "アイテムの指定が正しくない" }).min(1, "アイテムの指定が正しくない").max(64, "アイテムの指定が正しくない").describe("登録済みのアイテムの ID（search_items で探す）") })
+  .strict();
 
 const DUPLICATE_ITEM = "同じアイテムを 1 つのコーデに 2 回入れられない";
 
 const titleSchema = requiredText(LIMITS.title, "名前", "名前を入れる");
 
 export const draftPayloadSchema = z.object({
-  title: titleSchema,
-  seasons: seasonsSchema,
-  sourceAccount: optionalText(LIMITS.account, "アカウント名"),
-  sourceUrl: httpsUrl,
-  crop: rectSchema,
+  title: titleSchema.describe("コーデの名前（例: ニット × グレーデニム）"),
+  seasons: seasonsSchema.describe("季節（1 つ以上）: spring・summer・autumn・winter"),
+  sourceAccount: optionalText(LIMITS.account, "アカウント名").describe("インスタのアカウント名（@ は付けない。任意）"),
+  sourceUrl: httpsUrl.describe("元の投稿の URL（任意）"),
+  crop: rectSchema.describe("コーデの写真として使う範囲。インスタのボタンや黒帯を除いた部分"),
   items: z
-    .array(z.union([existingItemSchema, newItemSchema]))
+    .array(z.union([existingItemSchema, newItemSchema]), { error: "アイテムを 1 つ以上入れる" })
     .min(1, "アイテムを 1 つ以上入れる")
-    .max(LIMITS.itemsPerLook)
+    .max(LIMITS.itemsPerLook, `アイテムは ${LIMITS.itemsPerLook} 点までにする`)
+    .describe("アイテム。登録済みなら { existingItemId }、新しいものなら商品の内容")
     // 同じ登録済みアイテムを 2 回指すと、1 つのコーデに同じアイテムの枠が 2 つできるため拒否する
     .refine((items) => {
       const ids = items.flatMap((item) => ("existingItemId" in item ? [item.existingItemId] : []));

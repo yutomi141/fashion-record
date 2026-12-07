@@ -157,13 +157,13 @@ describe("/mcp の動作（API キーで接続）", () => {
     expect(listed.status).toBe(200);
     expect(listed.headers.get("Mcp-Session-Id")).toBeNull();
     const tools = ((await listed.json()) as RpcResponse).result?.tools as { name: string }[];
-    expect(tools.map((t) => t.name)).toEqual(["list_inbox"]);
+    expect(tools.map((t) => t.name)).toContain("list_inbox");
 
     const called = await mcp(rpc("tools/call", { name: "list_inbox", arguments: {} }), key);
     expect(called.status).toBe(200);
     const result = ((await called.json()) as RpcResponse).result as { isError?: boolean; content: { type: string; text: string }[] };
     expect(result.isError).toBeUndefined();
-    expect(JSON.parse(result.content[0]?.text ?? "")).toEqual({ inbox: [] });
+    expect(JSON.parse(result.content[0]?.text ?? "")).toMatchObject({ inbox: [], counts: { waiting: 0, drafted: 0, registered: 0 } });
   });
 
   it("notifications/initialized を受け付ける", async () => {
@@ -221,9 +221,10 @@ describe("ツールの一覧と失敗の扱い", () => {
 
   it("ツールの中で起きた失敗は、内部の情報を出さずに isError で返す", async () => {
     const broken: Tool = { ...fakeTools[0]!, name: "broken", run: async () => { throw new Error("SQLITE: secret detail"); } };
-    const result = await callTool([broken], "broken", {}, env);
+    const result = await callTool([broken], "broken", {}, { env, origin: BASE });
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).not.toContain("secret detail");
+    const first = result.content[0];
+    expect(first && "text" in first ? first.text : "").not.toContain("secret detail");
   });
 });
 

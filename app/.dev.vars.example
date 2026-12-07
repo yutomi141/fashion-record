@@ -1,3 +1,7 @@
 # ローカルで動かすときだけ使う設定。このファイルを .dev.vars という名前でコピーする。
 # AUTH_MODE=dev は、アドレスが localhost のときだけ本人確認を省く（本番のアドレスでは無視される）
 AUTH_MODE=dev
+
+# 未整理の画像の短時間 URL（/shared/images/*）の署名の鍵。32 文字以上のでたらめな文字列にする。
+# 例: openssl rand -hex 32 の結果。書かなければ、get_inbox_image は URL を発行しない
+IMAGE_URL_SECRET=
