@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { CATEGORIES, CATEGORY_LABEL, type Category, type Item, type ItemInput, LIMITS } from "../../shared/domain";
+import { PhotoToInbox } from "../components/PhotoToInbox";
 import { FilePick } from "../components/parts";
 import { api, errorText } from "../lib/api";
 import { notifyDataChanged, showToast, useBusy } from "../lib/hooks";
@@ -90,6 +91,13 @@ export function ItemForm({ mode, onDone, onCancel }: { mode: ItemFormMode; onDon
   return (
     <form onSubmit={submit} noValidate>
       <h2>{editing ? "アイテムを直す" : "アイテムを追加"}</h2>
+      {editing ? null : (
+        <div className="field">
+          <span>写真を入れて AI に読み取らせる</span>
+          <PhotoToInbox />
+          <p className="field-note">手で入れる場合は、下の欄に入力する。</p>
+        </div>
+      )}
       <label className="field">
         <span>名前（必須）</span>
         <input type="text" value={name} maxLength={LIMITS.name} placeholder="例：バギーデニム" onChange={(e) => setName(e.target.value)} />

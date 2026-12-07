@@ -13,7 +13,7 @@ import { ApiKeyService } from "./services/apiKeyService";
 import { ConfirmDraft } from "./services/confirmDraft";
 import { InboxService } from "./services/inboxService";
 import { SHARED_IMAGE_PATH, usableSecret, verifySharedImage } from "./services/sharedImageUrl";
-import { draftPayloadSchema, firstIssue } from "./validation";
+import { confirmDraftSchema, parseDraftPayload, parseWith } from "./validation";
 
 const IMAGE_CACHE = "private, max-age=86400";
 
@@ -21,10 +21,15 @@ const app = new Hono<{ Bindings: Env }>();
 
 const inboxService = (env: Env) => new InboxService(env.DB, env.IMAGES);
 
-function parseDraftPayload(body: unknown) {
-  const parsed = draftPayloadSchema.safeParse(body);
-  if (!parsed.success) throw new AppError(400, firstIssue(parsed.error));
-  return parsed.data;
+// 本文を省ける要求の JSON を読む。空なら空のオブジェクトとして扱う
+async function readOptionalJson(req: Request): Promise<unknown> {
+  const text = await req.text();
+  if (text.trim() === "") return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new AppError(400, "送られた内容を読み取れない");
+  }
 }
 
 // 画面用の API・画像・OAuth の認可画面は、本人だけが使える
@@ -100,9 +105,11 @@ app.put("/api/drafts/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+// 登録案の確定。アイテムだけの登録案では、本文の owned でアイテムごとの所有を渡す（省くと、すべて気になる）
 app.post("/api/drafts/:id/confirm", async (c) => {
+  const { owned } = parseWith(confirmDraftSchema, await readOptionalJson(c.req.raw));
   const service = new ConfirmDraft(c.env.DB, inboxService(c.env));
-  return c.json(await service.call(c.req.param("id")));
+  return c.json(await service.call(c.req.param("id"), owned));
 });
 
 // ── コーデ・アイテム・枠 ──

@@ -1,10 +1,16 @@
-import type { Draft, DraftPayload, InboxStatus } from "../../shared/domain";
+import type { Draft, DraftPayload, InboxStatus, ItemsDraftPayload, LookDraftPayload } from "../../shared/domain";
 
-// 保存してある登録案の JSON を読む。タグを持つ前に保存した登録案は、タグを空の配列にそろえる
+// 保存してある登録案の JSON を読む。種類は必ず付けて返す（種類を持つ前に保存した登録案はコーデ）。
+// コーデの登録案で、タグを持つ前に保存したものは、タグを空の配列にそろえる
 export function readDraftPayload(json: string): DraftPayload {
-  const payload = JSON.parse(json) as Omit<DraftPayload, "tags"> & { tags?: unknown };
+  const raw = JSON.parse(json) as { kind?: unknown };
+  if (raw.kind === "items") {
+    const payload = raw as ItemsDraftPayload;
+    return { kind: "items", items: Array.isArray(payload.items) ? payload.items : [] };
+  }
+  const payload = raw as Omit<LookDraftPayload, "tags"> & { tags?: unknown };
   const tags = Array.isArray(payload.tags) ? payload.tags.filter((tag): tag is string => typeof tag === "string") : [];
-  return { ...payload, tags };
+  return { ...payload, kind: "look", tags };
 }
 
 export type InboxOverviewRow = {

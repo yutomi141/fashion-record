@@ -1,6 +1,5 @@
 import {
   type Draft,
-  type DraftPayload,
   type DraftStatus,
   type InboxEntry,
   IMAGE_PREFIX,
@@ -210,7 +209,7 @@ export class InboxService {
       throw new AppError(409, "本人が修正した登録案があるため、この未整理には保存できない（AI は本人の修正を上書きしない）");
     }
     if (drafts.some((d) => d.status === "confirmed")) {
-      throw new AppError(409, "登録済みのコーデがある未整理には保存できない（登録案の確定は本人がアプリで行う）");
+      throw new AppError(409, "登録済みの登録案（コーデかアイテム）がある未整理には保存できない（登録案の確定は本人がアプリで行う）");
     }
 
     const serialized = payloads.map((payload) => JSON.stringify(payload));

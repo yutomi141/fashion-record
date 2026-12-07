@@ -1,7 +1,7 @@
 import { SELF, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { BACKUP_TABLES, BACKUP_VERSION, type BackupData, RESTORE_CONFIRM_WORD, type RestoreCheckResponse, type RestoreResponse } from "../src/shared/backup";
-import type { DraftPayload } from "../src/shared/domain";
+import type { LookDraftPayload } from "../src/shared/domain";
 
 const BASE = "http://localhost";
 const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
@@ -69,7 +69,7 @@ async function seed(): Promise<void> {
     .run();
 
   // 登録案から作ったコーデと、未確定の登録案
-  const payload = (over: Partial<DraftPayload> = {}): DraftPayload => ({
+  const payload = (over: Partial<LookDraftPayload> = {}): LookDraftPayload => ({
     title: "お手本",
     seasons: ["winter"],
     crop: { x: 0, y: 0, w: 1, h: 1 },
@@ -223,6 +223,33 @@ describe("復元", () => {
     expect(await errorOf(res)).toContain("版");
     expect((await restore(other)).status).toBe(400);
     expect((await json("POST", "/api/backup/check", { hello: 1 })).status).toBe(400);
+  });
+
+  it("アイテムだけの登録案（確定済みと未確定）を含むデータも、書き出して復元すると元どおりになる", async () => {
+    await seed();
+    const productKey = (await env.DB.prepare("SELECT image_key FROM product_images").first<{ image_key: string }>())?.image_key ?? "";
+    const inboxC = await idOf(await sendFile("POST", "/api/inbox", png(), { width: "100", height: "100" }));
+    const confirmed = await idOf(
+      await json("POST", `/api/inbox/${inboxC}/drafts`, { kind: "items", items: [{ category: "tops", name: "写真から", crop: { x: 0, y: 0, w: 0.5, h: 0.5 } }] }),
+    );
+    expect((await json("POST", `/api/drafts/${confirmed}/confirm`, { owned: [true] })).status).toBe(200);
+    expect(
+      (await json("POST", `/api/inbox/${inboxC}/drafts`, { kind: "items", items: [{ category: "bag", name: "商品画像つき", imageKey: productKey }] })).status,
+    ).toBe(201);
+    const beforeTables = await snapshotTables();
+    const beforeImages = await snapshotImages();
+    const { data, images } = await exportAll();
+
+    await wipeAll();
+    await uploadImages(images);
+    expect((await restore(data)).status).toBe(200);
+    expect(await snapshotTables()).toEqual(beforeTables);
+    expect(await snapshotImages()).toEqual(beforeImages);
+    const inbox = (await (await json("GET", "/api/inbox")).json()) as { inbox: { id: string; drafts: { status: string; payload: { kind: string } }[] }[] };
+    expect(inbox.inbox.find((entry) => entry.id === inboxC)?.drafts.map((d) => [d.status, d.payload.kind])).toEqual([
+      ["confirmed", "items"],
+      ["open", "items"],
+    ]);
   });
 
   it("画像が足りないときは書き換えずに拒否し、そろえてやり直せば復元できる", async () => {

@@ -1,9 +1,11 @@
 import { z } from "zod";
 import {
   CATEGORIES,
-  type DraftPayload,
+  type ConfirmDraftInput,
   type ItemInput,
+  type ItemsDraftPayload,
   LIMITS,
+  type LookDraftPayload,
   type LookUpdateInput,
   type NewLookInput,
   PRODUCT_IMAGE_KEY,
@@ -84,7 +86,7 @@ const productImageKeySchema = z
   .nullish()
   .transform((v) => v ?? null);
 
-const newItemSchema = z.object({
+const newItemShape = {
   category: itemFields.category.describe("種類: outer（アウター）・tops（トップス）・inner（インナー）・pants（パンツ）・shoes（シューズ）・bag（バッグ）・acc（アクセサリー）"),
   subcategory: itemFields.subcategory.describe("細目（アクセサリーのネックレス・指輪・帽子など。任意）"),
   brand: itemFields.brand.describe("ブランド（分からなければ省く）"),
@@ -95,7 +97,8 @@ const newItemSchema = z.object({
   productUrl: itemFields.productUrl.describe("商品ページの URL（任意）"),
   crop: rectSchema.nullish().transform((v) => v ?? null).describe("元の画像の中で、この商品単体が写っている範囲（任意）"),
   imageKey: productImageKeySchema.describe("import_product_image が返した商品画像のキー（任意）。確定のときにアイテムの画像になる"),
-});
+};
+const newItemSchema = z.object(newItemShape);
 
 const existingItemSchema = z
   .object({ existingItemId: z.string({ error: "アイテムの指定が正しくない" }).min(1, "アイテムの指定が正しくない").max(64, "アイテムの指定が正しくない").describe("登録済みのアイテムの ID（search_items で探す）") })
@@ -119,7 +122,9 @@ const DUPLICATE_ITEM = "同じアイテムを 1 つのコーデに 2 回入れ�
 
 const titleSchema = requiredText(LIMITS.title, "名前", "名前を入れる");
 
-export const draftPayloadSchema = z.object({
+export const lookDraftPayloadSchema = z.object({
+  // 省いた登録案（種類を持つ前の保存と AI の呼び出し）も、コーデとして扱う
+  kind: z.literal("look", { error: "コーデの登録案の kind は look にする（アイテムだけの登録案は itemDrafts に入れる）" }).default("look").describe("登録案の種類。コーデは look（省いてよい）"),
   title: titleSchema.describe("コーデの名前（例: ニット × グレーデニム）"),
   seasons: seasonsSchema.describe("季節（1 つ以上）: spring・summer・autumn・winter"),
   sourceAccount: optionalText(LIMITS.account, "アカウント名").describe("インスタのアカウント名（@ は付けない。任意）"),
@@ -138,10 +143,76 @@ export const draftPayloadSchema = z.object({
   tags: tagsSchema
     .default([])
     .describe(`タグ（任意）。本人がコーデを分類する自由な言葉で、写真アプリのアルバム分けのようなもの（例: セットアップ、デート）。1 つ ${LIMITS.tag} 文字まで、${LIMITS.tagsPerLook} 個まで`),
-}) satisfies z.ZodType<DraftPayload, unknown>;
+}) satisfies z.ZodType<LookDraftPayload, unknown>;
 
-export type ParsedDraftPayload = z.output<typeof draftPayloadSchema>;
+const OWNED_NOT_ALLOWED = "所有かどうかは登録案に入れられない。確定の前に本人がアプリで選ぶ（owned を外す）";
+const EXISTING_NOT_ALLOWED = "アイテムだけの登録案には、登録済みのアイテム（existingItemId）は入れられない。新しいアイテムの内容だけを入れる";
+
+// アイテムだけの登録案の、知らない項目の誤り
+function itemsDraftItemKeys(issue: { code?: string; keys?: string[] }): string | undefined {
+  if (issue.code !== "unrecognized_keys") return undefined;
+  return `アイテムに知らない項目がある: ${(issue.keys ?? []).join(", ")}`;
+}
+
+// アイテムだけの登録案のアイテム。所有と登録済みのアイテムは、ほかの項目の誤りより先に、理由が分かる文で拒否する
+const itemsDraftItemSchema = z.strictObject(
+  {
+    owned: z.never({ error: OWNED_NOT_ALLOWED }).optional().describe("渡せない（所有かどうかは、確定の前に本人が選ぶ）"),
+    existingItemId: z.never({ error: EXISTING_NOT_ALLOWED }).optional().describe("渡せない（アイテムだけの登録案は、新しいアイテムの内容だけを持つ）"),
+    ...newItemShape,
+  },
+  { error: itemsDraftItemKeys },
+)
+  // 拒否のためだけの項目は、検証の後の値に残さない
+  .transform(({ owned: _owned, existingItemId: _existing, ...item }) => item);
+
+function itemsDraftKeys(issue: { code?: string; keys?: string[] }): string | undefined {
+  if (issue.code !== "unrecognized_keys") return undefined;
+  return `アイテムだけの登録案は items だけを持つ（名前・季節・タグ・切り抜き範囲は入れない）: ${(issue.keys ?? []).join(", ")}`;
+}
+
+// アイテムだけの登録案（要件定義書 4.5・4.7）。知らない項目は黙って捨てずに拒否する（所有を渡されても通さない）
+export const itemsDraftPayloadSchema = z.strictObject(
+  {
+    kind: z.literal("items", { error: "アイテムだけの登録案の kind は items にする" }).default("items").describe("登録案の種類。アイテムだけは items（省いてよい）"),
+    items: z
+      .array(itemsDraftItemSchema, { error: "アイテムを 1 つ以上入れる" })
+      .min(1, "アイテムを 1 つ以上入れる")
+      .max(LIMITS.itemsPerLook, `アイテムは ${LIMITS.itemsPerLook} 点までにする`)
+      .describe(
+        "新しいアイテムの配列（商品の内容）。1 枚に複数の商品が写っていれば、商品ごとに要素を分け、それぞれ crop（この商品が写っている範囲）を付ける。" +
+          "登録済みのアイテムの ID と、所有かどうか（owned）は渡せない",
+      ),
+  },
+  { error: itemsDraftKeys },
+) satisfies z.ZodType<ItemsDraftPayload, unknown>;
+
+export type ParsedLookDraftPayload = z.output<typeof lookDraftPayloadSchema>;
+export type ParsedItemsDraftPayload = z.output<typeof itemsDraftPayloadSchema>;
+export type ParsedDraftPayload = ParsedLookDraftPayload | ParsedItemsDraftPayload;
 export type ParsedNewItem = z.output<typeof newItemSchema>;
+
+// 登録案の種類を、kind で振り分ける。kind が items のときだけアイテムだけの登録案とし、それ以外（省いたものを含む）はコーデ
+const itemsKind = (body: unknown): boolean =>
+  typeof body === "object" && body !== null && (body as { kind?: unknown }).kind === "items";
+
+export function safeParseDraftPayload(body: unknown): { success: true; data: ParsedDraftPayload } | { success: false; error: z.ZodError } {
+  return itemsKind(body) ? itemsDraftPayloadSchema.safeParse(body) : lookDraftPayloadSchema.safeParse(body);
+}
+
+export function parseDraftPayload(body: unknown): ParsedDraftPayload {
+  const parsed = safeParseDraftPayload(body);
+  if (!parsed.success) throw new AppError(400, firstIssue(parsed.error));
+  return parsed.data;
+}
+
+// 登録案の確定の要求。所有はアイテムごとの true／false の並び（省くと、すべて気になる）
+export const confirmDraftSchema = z.object({
+  owned: z
+    .array(z.boolean({ error: "所有かどうかは true か false で指定する" }), { error: "所有かどうかはアイテムごとの並びで指定する" })
+    .max(LIMITS.itemsPerLook, `アイテムは ${LIMITS.itemsPerLook} 点までにする`)
+    .optional(),
+}) satisfies z.ZodType<ConfirmDraftInput, unknown>;
 
 // コーデの枠に入れるアイテムの並び。1 つのコーデに同じアイテムは 1 回だけ
 const itemIdsSchema = z

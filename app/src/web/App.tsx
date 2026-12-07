@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PhotoToInbox } from "./components/PhotoToInbox";
 import { Sheet } from "./components/Sheet";
 import { api } from "./lib/api";
 import { useDataVersion, useLoad, useRoute, useToast } from "./lib/hooks";
@@ -11,7 +12,7 @@ import { LookDetail } from "./screens/LookDetail";
 import { LookForm } from "./screens/LookForm";
 import { Settings } from "./screens/Settings";
 
-type AddSheet = "none" | "menu" | "look" | "item";
+type AddSheet = "none" | "menu" | "look" | "item" | "photo";
 
 // 下のタブの「＋」から開く追加のシート
 function AddMenu({ onPick }: { onPick: (next: AddSheet | "shot") => void }) {
@@ -27,9 +28,13 @@ function AddMenu({ onPick }: { onPick: (next: AddSheet | "shot") => void }) {
           自分で組む
           <small>登録済みのアイテムを選んでコーデにする</small>
         </button>
+        <button type="button" onClick={() => onPick("photo")}>
+          写真からアイテム
+          <small>服や商品ページの写真を入れて、AI に読み取らせる</small>
+        </button>
         <button type="button" onClick={() => onPick("item")}>
           アイテムを1点
-          <small>コーデと関係なく、服や小物を登録する</small>
+          <small>コーデと関係なく、服や小物を手で登録する</small>
         </button>
       </div>
     </>
@@ -103,6 +108,17 @@ export function App() {
           />
         ) : null}
         {add === "item" ? <ItemForm mode={{ kind: "create" }} onCancel={closeAdd} onDone={closeAdd} /> : null}
+        {add === "photo" ? (
+          <>
+            <h2>写真からアイテム</h2>
+            <PhotoToInbox />
+            <div className="actions">
+              <button type="button" className="btn" onClick={closeAdd}>
+                閉じる
+              </button>
+            </div>
+          </>
+        ) : null}
       </Sheet>
 
       <div className={`toast ${toast ? "show" : ""}`} role="status" aria-live="polite">

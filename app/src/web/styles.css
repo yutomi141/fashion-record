@@ -314,6 +314,12 @@ img.cropped.contain { object-fit: contain; }
 .proposal-done-title { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
 .draft-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rule); }
 .draft-row .thumb { width: 44px; height: 52px; }
+/* アイテムだけの登録案の 1 点。右端に所有の切り替えを置く */
+.draft-row.with-status { grid-template-columns: 44px minmax(0, 1fr) auto; }
+.draft-row.with-status .status:disabled { cursor: default; }
+/* 写真を入れて AI に読み取らせる入口 */
+.ai-photo .lead { margin-bottom: 8px; }
+.ai-photo-notice { margin-top: 10px; font-size: 12px; color: var(--ink); overflow-wrap: anywhere; }
 .actions .btn.wide { flex: 1.6; }
 .entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
 .entry-actions .link.quiet { margin-left: 0; }

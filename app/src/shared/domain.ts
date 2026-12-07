@@ -73,7 +73,16 @@ export type NewItemInput = {
 // 登録案の中のアイテム。登録済みのアイテムを指すか、新しいアイテムの内容を持つ
 export type DraftItem = { existingItemId: string } | NewItemInput;
 
-export type DraftPayload = {
+// 登録案の種類（要件定義書 4.5・4.6）
+// - look: コーデ 1 件と、その構成アイテム（種類を持たない保存済みの登録案も、これとして扱う）
+// - items: アイテムだけ。新しいアイテムの配列だけを持ち、確定してもコーデは作らない
+export const DRAFT_KINDS = ["look", "items"] as const;
+export type DraftKind = (typeof DRAFT_KINDS)[number];
+export const DRAFT_KIND_LABEL: Record<DraftKind, string> = { look: "コーデ", items: "アイテムだけ" };
+
+// コーデの登録案。kind を省いたものもコーデとして扱う
+export type LookDraftPayload = {
+  kind?: "look";
   title: string;
   seasons: Season[];
   sourceAccount?: string | null;
@@ -83,6 +92,28 @@ export type DraftPayload = {
   // タグ（任意）。省いた登録案と、タグを持つ前に保存した登録案は、サーバーが読み出すときに空の配列にそろえる
   tags?: string[];
 };
+
+// アイテムだけの登録案。名前・季節・タグ・コーデの切り抜き範囲・登録済みのアイテムの ID は持たない。
+// 所有かどうかも持たない（確定の前に本人が選び、確定の要求で渡す）
+export type ItemsDraftPayload = {
+  kind: "items";
+  items: NewItemInput[];
+};
+
+export type DraftPayload = LookDraftPayload | ItemsDraftPayload;
+
+export const isItemsDraft = (payload: DraftPayload): payload is ItemsDraftPayload => payload.kind === "items";
+
+// 登録案の確定の要求。owned は、アイテムだけの登録案のアイテムごとの所有（並びは登録案の items と同じ）。
+// 省くと、すべて「気になる」。コーデの登録案では使わない
+export type ConfirmDraftInput = { owned?: boolean[] };
+// 登録案の確定の結果。
+// - look: 作成した（2 回目以降は、前に作成した）コーデ
+// - items: created は新しく作成したアイテムの数、reused は登録済みと同じ商品のため既存のものを使った数。
+//   alreadyConfirmed は、すでに確定してあり、今回は何も作成しなかったこと
+export type ConfirmDraftResponse =
+  | { kind: "look"; lookId: string }
+  | { kind: "items"; created: number; reused: number; alreadyConfirmed: boolean };
 
 export type Item = {
   id: string;
@@ -211,6 +242,8 @@ export type ConnectionsResponse = { mcpUrl: string; keys: ApiKeySummary[]; grant
 
 // 画像の保存先（R2 のキーの接頭辞）。行が自分の接頭辞の画像だけを消す
 // - inbox/: 未整理のスクショ。未整理の行が持ち主で、登録案から作ったコーデ・アイテムは参照するだけ
+//   （アイテムだけの登録案から作ったアイテムも、絵として未整理のスクショを指す。アイテムの削除では消さず、
+//    指しているアイテムがある間は未整理の破棄もしない）
 // - looks/: 「自分で組む」コーデの写真。items/: アイテムの写真。worn/: 着た写真
 export const IMAGE_PREFIX = { inbox: "inbox", look: "looks", item: "items", worn: "worn" } as const;
 export type ImagePrefix = (typeof IMAGE_PREFIX)[keyof typeof IMAGE_PREFIX];

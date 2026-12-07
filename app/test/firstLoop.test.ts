@@ -1,6 +1,6 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { DraftPayload, InboxEntry, LookDetail, LooksResponse } from "../src/shared/domain";
+import type { LookDraftPayload, InboxEntry, LookDetail, LooksResponse } from "../src/shared/domain";
 
 const BASE = "http://localhost";
 // 1x1 の PNG
@@ -21,7 +21,7 @@ async function upload(type = "image/png", bytes: Uint8Array = PNG, size = { widt
   return SELF.fetch(`${BASE}/api/inbox`, { method: "POST", body: form });
 }
 
-const payload = (over: Partial<DraftPayload> = {}): DraftPayload => ({
+const payload = (over: Partial<LookDraftPayload> = {}): LookDraftPayload => ({
   title: "ニット × グレーデニム",
   seasons: ["autumn", "winter"],
   sourceAccount: "sample_style_a",
@@ -146,7 +146,7 @@ describe("入力の検証", () => {
 
   it("登録案の不正な内容を、理由つきで拒否する", async () => {
     const inboxId = await idOf(await upload());
-    const post = (over: Partial<DraftPayload> | Record<string, unknown>) =>
+    const post = (over: Partial<LookDraftPayload> | Record<string, unknown>) =>
       json("POST", `/api/inbox/${inboxId}/drafts`, { ...payload(), ...over });
     const cases: [Record<string, unknown>, string][] = [
       [{ title: "  " }, "名前を入れる"],
@@ -186,7 +186,7 @@ describe("入力の検証", () => {
     const inboxId = await idOf(await upload());
     await json("POST", `/api/inbox/${inboxId}/drafts`, payload({ seasons: ["winter", "spring", "winter", "autumn"] }));
     const inbox = (await (await json("GET", "/api/inbox")).json()) as { inbox: InboxEntry[] };
-    expect(inbox.inbox[0]?.drafts[0]?.payload.seasons).toEqual(["spring", "autumn", "winter"]);
+    expect((inbox.inbox[0]?.drafts[0]?.payload as LookDraftPayload | undefined)?.seasons).toEqual(["spring", "autumn", "winter"]);
   });
 
   it("本人が登録案を修正でき、確定後は修正できない", async () => {

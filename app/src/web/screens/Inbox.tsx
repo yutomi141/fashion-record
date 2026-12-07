@@ -1,11 +1,16 @@
 import { type ChangeEvent, useState } from "react";
 import {
   CATEGORY_LABEL,
+  type ConfirmDraftResponse,
+  DRAFT_KIND_LABEL,
   type Draft,
   type DraftItem,
   INBOX_STATUS_LABEL,
   type InboxEntry,
   type InboxStatus,
+  type ItemsDraftPayload,
+  type LookDraftPayload,
+  type NewItemInput,
   SEASON_LABEL,
   imageUrl,
 } from "../../shared/domain";
@@ -16,7 +21,7 @@ import { ItemThumb, StatusMessage, itemPlain, itemSpec } from "../components/par
 import { api, errorText } from "../lib/api";
 import { type ItemsById, itemsById } from "../lib/draftItems";
 import { notifyDataChanged, showToast, useDataVersion, useLoad } from "../lib/hooks";
-import { resizeImage } from "../lib/resizeImage";
+import { uploadToInbox } from "../lib/inboxUpload";
 import { currentSeason } from "../lib/season";
 import { DraftForm } from "./DraftForm";
 
@@ -71,16 +76,7 @@ function DraftItemRow({ item, items, shotUrl }: { item: DraftItem; items: ItemsB
   );
 }
 
-function DraftView({
-  draft,
-  entry,
-  items,
-  acting,
-  failure,
-  onEdit,
-  onDiscard,
-  onConfirm,
-}: {
+type DraftViewProps = {
   draft: Draft;
   entry: InboxEntry;
   items: ItemsById;
@@ -88,9 +84,139 @@ function DraftView({
   failure: Failure;
   onEdit: () => void;
   onDiscard: () => void;
-  onConfirm: () => void;
+  // owned は、アイテムだけの登録案のアイテムごとの所有
+  onConfirm: (owned?: boolean[]) => void;
+};
+
+// 登録案の失敗の文と、直す・破棄・登録のボタン（コーデとアイテムだけで共通）
+function DraftActions({ draft, acting, failure, onEdit, onDiscard, onConfirm }: Pick<DraftViewProps, "draft" | "acting" | "failure" | "onEdit" | "onDiscard"> & { onConfirm: () => void }) {
+  const busy = acting !== null;
+  const mine = acting?.key === draft.id;
+  return (
+    <>
+      {failure?.key === draft.id ? (
+        <p className="error" role="alert">
+          {failure.message}
+        </p>
+      ) : null}
+      <div className="actions">
+        <button type="button" className="btn" onClick={onEdit} disabled={busy}>
+          直す
+        </button>
+        <button type="button" className="btn danger" onClick={onDiscard} disabled={busy}>
+          {mine && acting?.label === "discard" ? "破棄中" : "破棄"}
+        </button>
+        <button type="button" className="btn primary wide" onClick={onConfirm} disabled={busy}>
+          {mine && acting?.label === "confirm" ? "登録中" : "この内容で登録"}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function DraftView(props: DraftViewProps) {
+  const { draft } = props;
+  if (draft.payload.kind === "items") return <ItemsDraftView {...props} payload={draft.payload} />;
+  return <LookDraftView {...props} payload={draft.payload} />;
+}
+
+// アイテムだけの登録案の 1 点。絵は、取り込んだ商品画像 → 写真の中の範囲 → 写真の全体（確定のときと同じ）
+function ItemsDraftRow({
+  item,
+  items,
+  shotUrl,
+  owned,
+  disabled,
+  onToggle,
+}: {
+  item: NewItemInput;
+  items: ItemsById;
+  shotUrl: string | null;
+  owned: boolean;
+  disabled: boolean;
+  onToggle: () => void;
 }) {
-  const { payload } = draft;
+  const same = findSameItem(item, [...items.values()]);
+  // 同じ商品の既存のアイテムに画像があれば、その画像のまま（付け替えない）なので、既存の画像を出す
+  const picture = same?.imageUrl
+    ? same
+    : item.imageKey
+      ? { imageUrl: imageUrl(item.imageKey), crop: null }
+      : { imageUrl: shotUrl, crop: item.crop ?? null };
+  // 登録済みと同じ商品で、すでに所有なら、気になるを選んでも所有のまま（所有は外さない）
+  const keptOwned = same?.owned === true;
+  const shownOwned = owned || keptOwned;
+  return (
+    <div className="draft-row with-status">
+      <ItemThumb item={picture} />
+      <div className="item-info">
+        <div className="item-cat">{[CATEGORY_LABEL[item.category], item.subcategory].filter(Boolean).join("・")}</div>
+        <div className="item-name">
+          {item.brand ? <b>{item.brand}</b> : null}
+          {item.name}
+        </div>
+        <div className="item-spec">{itemSpec({ color: item.color ?? null, size: item.size ?? null, price: item.price ?? null })}</div>
+        {same ? (
+          <div className="field-note">
+            登録済みの「{itemPlain(same)}」と同じ商品のため、新しく作らずに既存のものを使う{keptOwned ? "（所有のまま）" : ""}
+          </div>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        className={`status ${shownOwned ? "own" : ""}`}
+        aria-pressed={shownOwned}
+        onClick={onToggle}
+        disabled={disabled || keptOwned}
+      >
+        {shownOwned ? "所有" : "気になる"}
+      </button>
+    </div>
+  );
+}
+
+function ItemsDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard, onConfirm, payload }: DraftViewProps & { payload: ItemsDraftPayload }) {
+  // アイテムごとの所有。初期値は気になる（要件定義書 4.6）。登録案が直されて点数が変わったら、選び直す
+  const [owned, setOwned] = useState<boolean[]>(() => payload.items.map(() => false));
+  const current = payload.items.map((_, index) => (owned.length === payload.items.length ? owned[index] === true : false));
+  if (draft.status === "confirmed") {
+    return (
+      <div className="proposal done">
+        <span className="proposal-meta">登録した</span>
+        <span className="proposal-done-title">アイテム {payload.items.length} 点</span>
+        <a className="link" href="#/items">
+          アイテムを見る
+        </a>
+      </div>
+    );
+  }
+  const busy = acting !== null;
+  const toggle = (index: number) => setOwned(current.map((value, i) => (i === index ? !value : value)));
+  return (
+    <div className="proposal">
+      <div className="proposal-title">アイテムだけ {payload.items.length} 点</div>
+      <div className="detail-src">
+        <span>{DRAFT_KIND_LABEL.items}の登録案（コーデは作らない）</span>
+        <span>{draft.editedByOwner ? "自分で作成・修正" : "AI が作成"}</span>
+      </div>
+      {payload.items.map((item, index) => (
+        <ItemsDraftRow
+          key={index}
+          item={item}
+          items={items}
+          shotUrl={entry.imageUrl}
+          owned={current[index] === true}
+          disabled={busy}
+          onToggle={() => toggle(index)}
+        />
+      ))}
+      <p className="field-note">持っている物は「気になる」を押して「所有」にする。内容の修正と、要らないアイテムを外すのは「直す」で行う。</p>
+      <DraftActions draft={draft} acting={acting} failure={failure} onEdit={onEdit} onDiscard={onDiscard} onConfirm={() => onConfirm(current)} />
+    </div>
+  );
+}
+
+function LookDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard, onConfirm, payload }: DraftViewProps & { payload: LookDraftPayload }) {
   if (draft.status === "confirmed") {
     return (
       <div className="proposal done">
@@ -104,8 +230,6 @@ function DraftView({
       </div>
     );
   }
-  const busy = acting !== null;
-  const mine = acting?.key === draft.id;
   return (
     <div className="proposal">
       {entry.imageUrl ? (
@@ -136,24 +260,21 @@ function DraftView({
         <DraftItemRow key={index} item={item} items={items} shotUrl={entry.imageUrl} />
       ))}
       <p className="field-note">要らないアイテムは「直す」で外せる。外したアイテムは登録されない。</p>
-      {failure?.key === draft.id ? (
-        <p className="error" role="alert">
-          {failure.message}
-        </p>
-      ) : null}
-      <div className="actions">
-        <button type="button" className="btn" onClick={onEdit} disabled={busy}>
-          直す
-        </button>
-        <button type="button" className="btn danger" onClick={onDiscard} disabled={busy}>
-          {mine && acting?.label === "discard" ? "破棄中" : "破棄"}
-        </button>
-        <button type="button" className="btn primary wide" onClick={onConfirm} disabled={busy}>
-          {mine && acting?.label === "confirm" ? "登録中" : "この内容で登録"}
-        </button>
-      </div>
+      <DraftActions draft={draft} acting={acting} failure={failure} onEdit={onEdit} onDiscard={onDiscard} onConfirm={() => onConfirm()} />
     </div>
   );
+}
+
+// 登録案の名前（トーストと確認の文に使う）
+const draftName = (draft: Draft): string => (draft.payload.kind === "items" ? `アイテムだけ ${draft.payload.items.length} 点` : draft.payload.title);
+
+// 確定の結果を、トーストの文にする
+function confirmedMessage(draft: Draft, result: ConfirmDraftResponse): string {
+  if (result.kind === "look") return `「${draftName(draft)}」を登録した`;
+  if (result.alreadyConfirmed) return "この登録案は登録済み";
+  const total = result.created + result.reused;
+  if (result.reused === 0) return `アイテムを ${total} 点登録した`;
+  return `アイテムを ${total} 点登録した（${result.reused} 点は登録済みの同じ商品を使った）`;
 }
 
 export function Inbox({ onChanged }: { onChanged: () => void }) {
@@ -179,20 +300,8 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
     const files = [...(event.target.files ?? [])];
     event.target.value = "";
     if (files.length === 0) return;
-    const failures: string[] = [];
-    let done = 0;
     // 1 枚ずつ順に送る。1 枚が失敗しても残りは続ける
-    for (const file of files) {
-      setProgress(`${done + 1}/${files.length} 枚目を送信中`);
-      try {
-        const image = await resizeImage(file);
-        await api.upload(image.blob, image.width, image.height);
-        done += 1;
-      } catch (e) {
-        failures.push(e instanceof Error ? e.message : `${file.name} を送れなかった`);
-      }
-    }
-    setProgress("");
+    const { done, failures } = await uploadToInbox(files, setProgress);
     setNotice([`${done} 枚を未整理に入れた`, ...failures]);
     refresh();
   }
@@ -213,14 +322,11 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
     }
   }
 
-  const confirmDraft = (draft: Draft) =>
-    act(draft.id, "confirm", async () => {
-      await api.confirmDraft(draft.id);
-      return `「${draft.payload.title}」を登録した`;
-    });
+  const confirmDraft = (draft: Draft, owned?: boolean[]) =>
+    act(draft.id, "confirm", async () => confirmedMessage(draft, await api.confirmDraft(draft.id, owned)));
 
   const discardDraft = (draft: Draft) => {
-    if (!window.confirm(`登録案「${draft.payload.title}」を破棄する？元に戻せない。`)) return;
+    if (!window.confirm(`登録案「${draftName(draft)}」を破棄する？元に戻せない。`)) return;
     void act(draft.id, "discard", async () => {
       await api.discardDraft(draft.id);
       return "登録案を破棄した";
@@ -249,12 +355,14 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
       <header className="page-head">
         <h1>未整理</h1>
       </header>
-      <p className="page-note">スクショを入れておく場所。AI（Claude・Muse）に「未整理を片付けて」と頼むと、登録案を作る。登録は内容を確かめてから自分で行う。</p>
+      <p className="page-note">
+        スクショや服の写真を入れておく場所。AI（Claude・Muse）に「未整理を片付けて」と頼むと、登録案（コーデか、アイテムだけ）を作る。登録は内容を確かめてから自分で行う。
+      </p>
       {data ? (
         <p className="page-note counts">{COUNTED.map((status) => `${INBOX_STATUS_LABEL[status]} ${counts[status]}`).join("・")}</p>
       ) : null}
       <label className={`upload ${progress ? "busy" : ""}`}>
-        {progress || "スクショを追加"}
+        {progress || "スクショ・写真を追加"}
         <input type="file" accept="image/*" multiple onChange={onFiles} disabled={progress !== ""} />
       </label>
       {notice.length > 0 ? (
@@ -290,7 +398,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
                 failure={failure}
                 onEdit={() => setEditing({ kind: "edit", entryId: entry.id, draftId: draft.id })}
                 onDiscard={() => discardDraft(draft)}
-                onConfirm={() => void confirmDraft(draft)}
+                onConfirm={(owned) => void confirmDraft(draft, owned)}
               />
             ))}
             {failure?.key === entry.id ? (

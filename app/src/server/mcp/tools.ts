@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   CATEGORIES,
   CATEGORY_LABEL,
+  DRAFT_KIND_LABEL,
   INBOX_STATUS_LABEL,
   type Item,
   LIMITS,
@@ -17,7 +18,7 @@ import { LookQueries } from "../queries/lookQueries";
 import { InboxService } from "../services/inboxService";
 import { type Fetcher, ProductImageImporter } from "../services/productImageImporter";
 import { buildSharedImageUrl, usableSecret } from "../services/sharedImageUrl";
-import { draftPayloadSchema, parseTagQuery, parseWith } from "../validation";
+import { itemsDraftPayloadSchema, lookDraftPayloadSchema, parseTagQuery, parseWith } from "../validation";
 
 // AI に公開するツール（要件定義書 4.7 の 6 つ）。
 // 削除・所有の変更・登録案の確定は公開しない。
@@ -175,7 +176,7 @@ const getInboxImage = defineTool({
   description:
     "未整理の画像 1 枚を返す。画像そのもの（image content）と、5 分間だけ有効な URL（imageUrl）の両方を返す。" +
     "画像が 2MB を超える場合は image content を付けず、URL だけを返す。" +
-    "結果には、save_drafts に渡す更新番号（version）、画像の幅と高さ（px）、今ある未確定の登録案を含める。",
+    "結果には、save_drafts に渡す更新番号（version）、画像の幅と高さ（px）、今ある未確定の登録案（種類 kind: look はコーデ、items はアイテムだけ）を含める。",
   schema: z.strictObject({ inboxId: idArg("inboxId").describe("未整理の ID（list_inbox の id）") }, { error: unknownKeys }),
   readOnly: true,
   run: async ({ inboxId }, { env, origin }) => {
@@ -216,20 +217,32 @@ const getInboxImage = defineTool({
         imageUrl: shared?.url ?? null,
         imageUrlExpiresAt: shared?.expiresAt ?? null,
         note: notes.join(""),
-        openDrafts: drafts,
+        // 登録案の種類（kind: look はコーデ、items はアイテムだけ）を、payload の外にも出す
+        openDrafts: drafts.map((draft) => ({ ...draft, kind: draft.payload.kind ?? "look", kindLabel: DRAFT_KIND_LABEL[draft.payload.kind ?? "look"] })),
       },
       images,
     );
   },
 });
 
+// コーデか、アイテムだけかの判断の基準（save_drafts の説明と各項目の説明で共通。要件定義書 4.5）
+const DRAFT_KIND_RULE =
+  "コーデか、アイテムだけかは画像を見て決める。人が着ている組み合わせの写真（インスタのコーデの投稿など）はコーデ（looks）にする。" +
+  "服や商品が単体で写っている写真（買った服を撮った写真、商品ページや購入履歴のスクショ）はアイテムだけ（itemDrafts）にする。" +
+  "本人が依頼の文でどちらかを指定したら、それに従う。";
+
 // ── 3. 登録案の保存 ──
 const saveDrafts = defineTool({
   name: "save_drafts",
   description:
-    "未整理 1 枚に対する登録案の一式を保存する。1 枚に複数のコーデが写っていれば、コーデごとに looks の要素を分け、それぞれ別の切り抜き範囲を付ける。" +
-    "同じ未整理に保存し直すと、AI が前に保存した未確定の登録案を置き換える（増えない）。同じ内容で 2 回呼んでも結果は変わらない。" +
-    "更新番号（version）が古い場合、本人が修正した登録案がある場合、登録済みのコーデがある場合は拒否する。" +
+    "未整理 1 枚に対する登録案の一式を保存する。登録案には「コーデ」（looks）と「アイテムだけ」（itemDrafts）の 2 種類がある。" +
+    DRAFT_KIND_RULE +
+    "アイテムだけの登録案は、確定してもアイテムだけを作成し、コーデは作成しない。1 枚に複数の商品が写っていれば、1 件の登録案（itemDrafts の要素 1 つ）に複数のアイテムを入れ、" +
+    "アイテムごとに crop（その商品が写っている範囲）を付ける。アイテムの絵は、imageKey（取り込んだ商品画像）があればそれ、無ければ crop の範囲、crop も無ければ写真の全体になる。" +
+    "アイテムだけの登録案には、名前・季節・タグ・コーデの切り抜き範囲・登録済みのアイテムの ID を入れない。所有かどうか（owned）は渡せない（確定の前に本人が選ぶ）。" +
+    "1 枚に複数のコーデが写っていれば、コーデごとに looks の要素を分け、それぞれ別の切り抜き範囲を付ける。" +
+    "同じ未整理に保存し直すと、AI が前に保存した未確定の登録案（コーデもアイテムだけも）を、渡した一式で置き換える（増えない）。同じ内容で 2 回呼んでも結果は変わらない。" +
+    "更新番号（version）が古い場合、本人が修正した登録案がある場合、確定済みの登録案がある場合は拒否する。" +
     "登録案の確定は本人がアプリで行う（このツールでは確定しない）。" +
     "新しいアイテムのブランド・商品名・色がすべて登録済みのアイテムと一致すると、確定のときに既存のアイテムが使われる。" +
     `各コーデに任意で tags を付けられ、確定したコーデに引き継がれる。${TAG_NOTE}` +
@@ -243,16 +256,31 @@ const saveDrafts = defineTool({
         .min(0, "version は 0 以上にする")
         .describe("get_inbox_image か list_inbox で取得したときの更新番号"),
       looks: z
-        .array(draftPayloadSchema, { error: "looks はコーデの配列で渡す" })
-        .min(1, "looks にコーデを 1 つ以上入れる")
+        .array(lookDraftPayloadSchema, { error: "looks はコーデの配列で渡す" })
         .max(LIMITS.draftsPerSave, `looks は ${LIMITS.draftsPerSave} 件までにする`)
-        .describe("コーデの配列。1 枚に 1 コーデなら要素は 1 つ"),
+        .optional()
+        .describe(`コーデの登録案の配列。人が着ている組み合わせの写真のときに使う。1 枚に 1 コーデなら要素は 1 つ。${DRAFT_KIND_RULE}`),
+      itemDrafts: z
+        .array(itemsDraftPayloadSchema, { error: "itemDrafts はアイテムだけの登録案の配列で渡す" })
+        .max(LIMITS.draftsPerSave, `itemDrafts は ${LIMITS.draftsPerSave} 件までにする`)
+        .optional()
+        .describe(
+          "アイテムだけの登録案の配列。服や商品が単体で写っている写真（買った服を撮った写真、商品ページや購入履歴のスクショ）のときに使う。" +
+            "ふつうは要素 1 つで、1 枚に写っている商品をすべてその items に入れる。各要素は { items: [新しいアイテムの内容] } で、owned（所有）は渡せない。" +
+            DRAFT_KIND_RULE,
+        ),
     },
     { error: unknownKeys },
-  ),
+  )
+    .refine((args) => (args.looks?.length ?? 0) + (args.itemDrafts?.length ?? 0) >= 1, "looks か itemDrafts に、登録案を 1 つ以上入れる")
+    .refine(
+      (args) => (args.looks?.length ?? 0) + (args.itemDrafts?.length ?? 0) <= LIMITS.draftsPerSave,
+      `登録案は looks と itemDrafts を合わせて ${LIMITS.draftsPerSave} 件までにする`,
+    ),
   readOnly: false,
-  run: async ({ inboxId, version, looks }, { env }) => {
-    const result = await new InboxService(env.DB, env.IMAGES).saveAiDrafts(inboxId, version, looks);
+  run: async ({ inboxId, version, looks, itemDrafts }, { env }) => {
+    // 登録案は、コーデ → アイテムだけの順に並べて保存する
+    const result = await new InboxService(env.DB, env.IMAGES).saveAiDrafts(inboxId, version, [...(looks ?? []), ...(itemDrafts ?? [])]);
     return {
       ...result,
       message: result.unchanged

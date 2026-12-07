@@ -4,7 +4,7 @@ import { callTool } from "../src/server/mcp/handler";
 import { TOOLS } from "../src/server/mcp/tools";
 import { type Fetcher, ProductImageImporter } from "../src/server/services/productImageImporter";
 import { SHARED_URL_TTL_SECONDS, signSharedImage } from "../src/server/services/sharedImageUrl";
-import type { DraftPayload, InboxEntry, ItemDetail, ItemsResponse, LookDetail } from "../src/shared/domain";
+import type { LookDraftPayload, InboxEntry, ItemDetail, ItemsResponse, LookDetail } from "../src/shared/domain";
 
 // 第 5 段の確認項目（docs/実装手順.md）を 1 つずつ確かめる
 const BASE = "http://localhost";
@@ -37,7 +37,7 @@ async function uploadInbox(bytes: Uint8Array = PNG, type = "image/png"): Promise
   return idOf(res);
 }
 
-const look = (over: Partial<DraftPayload> = {}): DraftPayload => ({
+const look = (over: Partial<LookDraftPayload> = {}): LookDraftPayload => ({
   title: "ニット × デニム",
   seasons: ["winter"],
   sourceAccount: "someone",
@@ -76,7 +76,7 @@ async function inboxEntry(id: string): Promise<InboxEntry | undefined> {
   return inbox.find((entry) => entry.id === id);
 }
 
-async function confirmFirstDraft(inboxId: string, payload: DraftPayload): Promise<string> {
+async function confirmFirstDraft(inboxId: string, payload: LookDraftPayload): Promise<string> {
   const draftId = await idOf(await json("POST", `/api/inbox/${inboxId}/drafts`, payload));
   const res = await json("POST", `/api/drafts/${draftId}/confirm`);
   expect(res.status).toBe(200);
@@ -244,7 +244,7 @@ describe("save_drafts", () => {
     expect(data.draftIds).toHaveLength(2);
     const entry = await inboxEntry(inboxId);
     expect(entry).toMatchObject({ status: "drafted", version: 1 });
-    expect(entry?.drafts.map((d) => [d.payload.title, d.editedByOwner])).toEqual([["左", false], ["右", false]]);
+    expect(entry?.drafts.map((d) => [(d.payload as LookDraftPayload).title, d.editedByOwner])).toEqual([["左", false], ["右", false]]);
     // 1 件ずつ確定できる
     expect((await json("POST", `/api/drafts/${data.draftIds[0]}/confirm`)).status).toBe(200);
     expect((await inboxEntry(inboxId))?.status).toBe("drafted");
@@ -264,7 +264,7 @@ describe("save_drafts", () => {
     // 新しい更新番号で別の内容を保存すると、AI の未確定の登録案を置き換える（増やさない）
     const third = dataOf<{ draftIds: string[] }>(await tool(key, "save_drafts", { inboxId, version: first.version, looks: [look({ title: "直した" })] }));
     expect(await count("drafts WHERE inbox_id = ?1", inboxId)).toBe(1);
-    expect((await inboxEntry(inboxId))?.drafts.map((d) => d.payload.title)).toEqual(["直した"]);
+    expect((await inboxEntry(inboxId))?.drafts.map((d) => (d.payload as LookDraftPayload).title)).toEqual(["直した"]);
     expect(third.draftIds[0]).not.toBe(first.draftIds[0]);
   });
 
@@ -275,7 +275,7 @@ describe("save_drafts", () => {
     const stale = await tool(key, "save_drafts", { inboxId, version: 0, looks: [look({ title: "別の内容" })] });
     expect(stale.isError).toBe(true);
     expect(textOf(stale)).toContain("更新番号が古い");
-    expect((await inboxEntry(inboxId))?.drafts.map((d) => d.payload.title)).toEqual(["ニット × デニム"]);
+    expect((await inboxEntry(inboxId))?.drafts.map((d) => (d.payload as LookDraftPayload).title)).toEqual(["ニット × デニム"]);
   });
 
   it("本人が修正した登録案がある未整理への保存は拒否する", async () => {
@@ -296,7 +296,7 @@ describe("save_drafts", () => {
     const again = await tool(key, "save_drafts", { inboxId: aiInbox, version: entry?.version ?? 0, looks: [look()] });
     expect(again.isError).toBe(true);
     expect(textOf(again)).toContain("本人が修正した");
-    expect((await inboxEntry(aiInbox))?.drafts.map((d) => d.payload.title)).toEqual(["本人が直した"]);
+    expect((await inboxEntry(aiInbox))?.drafts.map((d) => (d.payload as LookDraftPayload).title)).toEqual(["本人が直した"]);
   });
 
   it("確定済みの登録案がある未整理・破棄した未整理・無い未整理への保存は拒否する", async () => {
@@ -628,9 +628,9 @@ describe("タグ（登録案とツール）", () => {
     // タグを持つ前の形で保存してある登録案にする
     const { tags: _tags, ...legacy } = JSON.parse(
       (await env.DB.prepare("SELECT payload FROM drafts WHERE id = ?1").bind(draftId).first<{ payload: string }>())?.payload ?? "{}",
-    ) as DraftPayload;
+    ) as LookDraftPayload;
     await env.DB.prepare("UPDATE drafts SET payload = ?2 WHERE id = ?1").bind(draftId, JSON.stringify(legacy)).run();
-    expect((await inboxEntry(inboxId))?.drafts[0]?.payload.tags).toEqual([]);
+    expect(((await inboxEntry(inboxId))?.drafts[0]?.payload as LookDraftPayload | undefined)?.tags).toEqual([]);
     const res = await json("POST", `/api/drafts/${draftId}/confirm`);
     expect(res.status).toBe(200);
     const { lookId } = (await res.json()) as { lookId: string };
@@ -648,7 +648,7 @@ describe("タグ（登録案とツール）", () => {
     expect(textOf(tooLong)).toContain("20 文字まで");
 
     const saved = dataOf<{ draftIds: string[] }>(await tool(key, "save_drafts", { inboxId, version: 0, looks: [look({ tags: ["デート", "でーと", "DATE", "date"] })] }));
-    expect((await inboxEntry(inboxId))?.drafts[0]?.payload.tags).toEqual(["デート", "でーと", "DATE"]);
+    expect(((await inboxEntry(inboxId))?.drafts[0]?.payload as LookDraftPayload | undefined)?.tags).toEqual(["デート", "でーと", "DATE"]);
     const res = await json("POST", `/api/drafts/${saved.draftIds[0]}/confirm`);
     const { lookId } = (await res.json()) as { lookId: string };
     expect(((await (await json("GET", `/api/looks/${lookId}`)).json()) as LookDetail).tags).toEqual(["デート", "でーと", "DATE"]);

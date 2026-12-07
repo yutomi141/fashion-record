@@ -1,6 +1,6 @@
 import { SELF, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type DraftPayload, type InboxEntry, type ItemDetail, LIMITS, type LookDetail, type LooksResponse, type WornPhoto } from "../src/shared/domain";
+import { type LookDraftPayload, type InboxEntry, type ItemDetail, LIMITS, type LookDetail, type LooksResponse, type WornPhoto } from "../src/shared/domain";
 
 const BASE = "http://localhost";
 // 1x1 の PNG（透明を含む画像として扱う）
@@ -48,7 +48,7 @@ async function uploadInbox(): Promise<string> {
   expect(res.status).toBe(201);
   return idOf(res);
 }
-const draftPayload = (over: Partial<DraftPayload> = {}): DraftPayload => ({
+const draftPayload = (over: Partial<LookDraftPayload> = {}): LookDraftPayload => ({
   title: "お手本",
   seasons: ["winter"],
   crop: { x: 0, y: 0, w: 1, h: 1 },

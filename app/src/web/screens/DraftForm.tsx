@@ -3,7 +3,10 @@ import {
   CATEGORIES,
   CATEGORY_LABEL,
   type Category,
+  DRAFT_KINDS,
+  DRAFT_KIND_LABEL,
   type DraftItem,
+  type DraftKind,
   type DraftPayload,
   FULL_RECT,
   LIMITS,
@@ -89,21 +92,32 @@ function toItem(fields: NewFields, index: number): NewItemInput | string {
 
 const fieldsIdentity = (fields: NewFields) => ({ brand: fields.brand, name: fields.name, color: fields.color });
 
-// 新しいアイテムの小さい画像: 取り込んだ商品画像 → スクショの中の範囲 → 無し
-function NewItemThumb({ fields, shotUrl }: { fields: NewFields; shotUrl: string | null }) {
+// 新しいアイテムの小さい画像: 取り込んだ商品画像 → スクショの中の範囲 → 無し。
+// アイテムだけの登録案（wholeShot）では、範囲が無ければ写真の全体を出す（確定のときに写真の全体が絵になるため）
+function NewItemThumb({ fields, shotUrl, wholeShot }: { fields: NewFields; shotUrl: string | null; wholeShot: boolean }) {
   if (fields.imageKey) return <ItemThumb item={{ imageUrl: imageUrl(fields.imageKey), crop: null }} />;
-  if (fields.crop && shotUrl) return <ItemThumb item={{ imageUrl: shotUrl, crop: fields.crop }} />;
+  if ((fields.crop || wholeShot) && shotUrl) return <ItemThumb item={{ imageUrl: shotUrl, crop: fields.crop }} />;
   return null;
 }
 
+const isBlank = (row: Row) =>
+  row.kind === "new" &&
+  [row.fields.brand, row.fields.name, row.fields.color, row.fields.size, row.fields.price, row.fields.productUrl, row.fields.subcategory].every((v) => v.trim() === "") &&
+  row.fields.crop === null &&
+  row.fields.imageKey === null;
+// 種類ごとの、空の登録案のアイテムの並び
+const defaultRows = (kind: DraftKind): Row[] => (kind === "items" ? [newRow(blankFields("tops"))] : [newRow(blankFields("tops")), newRow(blankFields("pants"))]);
+
 // 同じアイテムの判定（要件定義書 4.6）の、入力中の行への表示
-function MatchHint({ fields, items, onPick }: { fields: NewFields; items: KnownItem[]; onPick: (item: KnownItem) => void }) {
+// onPick が無い場合（アイテムだけの登録案）は、登録済みのアイテムを選ぶ候補を出さない
+function MatchHint({ fields, items, onPick }: { fields: NewFields; items: KnownItem[]; onPick?: (item: KnownItem) => void }) {
   if (!fields.name.trim() && !fields.brand.trim()) return null;
   if (isIdentified(fieldsIdentity(fields))) {
     const same = findSameItem(fieldsIdentity(fields), items);
     if (!same) return null;
     return <p className="field-note">登録済みの「{itemPlain(same)}」と同じアイテムとして登録する（サイズは登録済みのまま）。</p>;
   }
+  if (!onPick) return null;
   const similar = similarItems({ ...fieldsIdentity(fields), category: fields.category }, items);
   if (similar.length === 0) return null;
   return (
@@ -141,13 +155,17 @@ export function DraftForm({
   onSubmit: (payload: DraftPayload) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [title, setTitle] = useState(initial?.title ?? "");
-  const [seasons, setSeasons] = useState<Season[]>(initial?.seasons ?? [defaultSeason]);
-  const [account, setAccount] = useState(initial?.sourceAccount ?? "");
-  const [sourceUrl, setSourceUrl] = useState(initial?.sourceUrl ?? "");
-  const [crop, setCrop] = useState<Rect>(initial?.crop ?? FULL_RECT);
-  const [tags, setTags] = useState<string[]>(initial?.tags ?? []);
-  const [rows, setRows] = useState<Row[]>(() => initial?.items.map(rowFromDraft) ?? [newRow(blankFields("tops")), newRow(blankFields("pants"))]);
+  // 種類は、作るときだけ選べる。直すときは元の登録案の種類のまま
+  const [kind, setKind] = useState<DraftKind>(initial?.kind === "items" ? "items" : "look");
+  const lookInitial = initial && initial.kind !== "items" ? initial : null;
+  const itemsOnly = kind === "items";
+  const [title, setTitle] = useState(lookInitial?.title ?? "");
+  const [seasons, setSeasons] = useState<Season[]>(lookInitial?.seasons ?? [defaultSeason]);
+  const [account, setAccount] = useState(lookInitial?.sourceAccount ?? "");
+  const [sourceUrl, setSourceUrl] = useState(lookInitial?.sourceUrl ?? "");
+  const [crop, setCrop] = useState<Rect>(lookInitial?.crop ?? FULL_RECT);
+  const [tags, setTags] = useState<string[]>(lookInitial?.tags ?? []);
+  const [rows, setRows] = useState<Row[]>(() => (initial ? initial.items.map(rowFromDraft) : defaultRows(kind)));
   const [editingCrop, setEditingCrop] = useState(false);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
@@ -160,9 +178,37 @@ export function DraftForm({
   const toggleSeason = (season: Season) =>
     setSeasons((list) => (list.includes(season) ? list.filter((s) => s !== season) : [...list, season]));
 
+  // 種類を切り替える。まだ何も入れていなければ、その種類の空の並びにする
+  const switchKind = (next: DraftKind) => {
+    if (next === kind) return;
+    setKind(next);
+    setError("");
+    if (rows.every(isBlank)) setRows(defaultRows(next));
+  };
+
+  async function submitItems() {
+    const converted: NewItemInput[] = [];
+    for (const [index, row] of rows.entries()) {
+      if (row.kind === "existing") return setError(`${index + 1} 点目は登録済みのアイテムを指している。アイテムだけの登録案には入れられないので、外すか入力に戻す`);
+      const item = toItem(row.fields, index);
+      if (typeof item === "string") return setError(item);
+      converted.push(item);
+    }
+    setError("");
+    setSending(true);
+    try {
+      await onSubmit({ kind: "items", items: converted });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "登録案を保存できなかった");
+      setSending(false);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (sending) return;
+    if (rows.length === 0) return setError("アイテムを 1 つ以上入れる");
+    if (itemsOnly) return submitItems();
     if (!title.trim()) return setError("名前を入れる");
     if (seasons.length === 0) return setError("季節を 1 つ以上選ぶ");
     if (rows.length === 0) return setError("アイテムを 1 つ以上入れる");
@@ -183,6 +229,7 @@ export function DraftForm({
     setSending(true);
     try {
       await onSubmit({
+        kind: "look",
         title: title.trim(),
         seasons,
         sourceAccount: account.trim().replace(/^@/, "") || null,
@@ -214,44 +261,43 @@ export function DraftForm({
 
   return (
     <form onSubmit={submit} noValidate>
-      <h2>{initial ? "登録案を直す" : "登録案を作る"}</h2>
-      {shotUrl ? (
-        <div className="crop-pick">
-          <div className="look-photo">
-            <CroppedImage src={shotUrl} crop={crop} fit="cover" alt="切り抜き後" />
+      <h2>{initial ? `${itemsOnly ? "アイテムだけの" : ""}登録案を直す` : "登録案を作る"}</h2>
+      {initial ? null : (
+        <div className="field">
+          <span>種類</span>
+          <div className="filters">
+            {DRAFT_KINDS.map((option) => (
+              <button key={option} type="button" aria-pressed={kind === option} onClick={() => switchKind(option)} disabled={sending}>
+                {DRAFT_KIND_LABEL[option]}
+              </button>
+            ))}
           </div>
-          <div>
-            <p className="lead">一覧に出す範囲。インスタのボタンや黒帯を除く。1 枚に複数のコーデがあれば、登録案ごとに範囲を分ける。</p>
-            <button type="button" className="link" onClick={() => setEditingCrop(true)} disabled={sending}>
-              切り抜きを直す
-            </button>
-          </div>
+          <p className="field-note">
+            {itemsOnly ? "服や商品が単体で写っている写真。アイテムだけを登録し、コーデは作らない。" : "人が着ている組み合わせの写真。コーデと、その構成アイテムを登録する。"}
+          </p>
         </div>
+      )}
+      {itemsOnly ? null : (
+        <LookFields
+          shotUrl={shotUrl}
+          crop={crop}
+          title={title}
+          seasons={seasons}
+          tags={tags}
+          account={account}
+          sourceUrl={sourceUrl}
+          sending={sending}
+          onEditCrop={() => setEditingCrop(true)}
+          onTitle={setTitle}
+          onToggleSeason={toggleSeason}
+          onTags={setTags}
+          onAccount={setAccount}
+          onSourceUrl={setSourceUrl}
+        />
+      )}
+      {itemsOnly && shotUrl ? (
+        <p className="field-note">各アイテムの絵は、取り込んだ商品画像があればそれ、無ければ写真（範囲が無ければ写真の全体）を使う。</p>
       ) : null}
-      <label className="field">
-        <span>名前（必須）</span>
-        <input type="text" value={title} maxLength={LIMITS.title} placeholder="例：ニット × グレーデニム" onChange={(e) => setTitle(e.target.value)} />
-      </label>
-      <div className="field">
-        <span>季節（1 つ以上）</span>
-        <div className="checks">
-          {SEASONS.map((s) => (
-            <label key={s}>
-              <input type="checkbox" checked={seasons.includes(s)} onChange={() => toggleSeason(s)} /> {SEASON_LABEL[s]}
-            </label>
-          ))}
-        </div>
-      </div>
-      <TagEditor tags={tags} onChange={setTags} disabled={sending} />
-      <label className="field">
-        <span>インスタのアカウント名</span>
-        <input type="text" value={account} maxLength={LIMITS.account} autoCapitalize="none" onChange={(e) => setAccount(e.target.value)} />
-      </label>
-      <label className="field">
-        <span>元の投稿の URL</span>
-        <input type="url" inputMode="url" autoCapitalize="none" value={sourceUrl} maxLength={LIMITS.url} onChange={(e) => setSourceUrl(e.target.value)} />
-      </label>
-
       {rows.map((row, index) => (
         <fieldset className="item-fields" key={row.key}>
           <legend>
@@ -270,7 +316,7 @@ export function DraftForm({
             />
           ) : (
             <>
-              <NewItemThumb fields={row.fields} shotUrl={shotUrl} />
+              <NewItemThumb fields={row.fields} shotUrl={shotUrl} wholeShot={itemsOnly} />
               <div className="field-pair">
                 <label className="field">
                   <span>種類</span>
@@ -326,7 +372,7 @@ export function DraftForm({
               <MatchHint
                 fields={row.fields}
                 items={known}
-                onPick={(item) => replaceRow(row.key, { key: row.key, kind: "existing", itemId: item.id, previous: row.fields })}
+                onPick={itemsOnly ? undefined : (item) => replaceRow(row.key, { key: row.key, kind: "existing", itemId: item.id, previous: row.fields })}
               />
             </>
           )}
@@ -350,6 +396,80 @@ export function DraftForm({
         </button>
       </div>
     </form>
+  );
+}
+
+// コーデの登録案だけが持つ欄（切り抜き・名前・季節・タグ・出どころ）
+function LookFields({
+  shotUrl,
+  crop,
+  title,
+  seasons,
+  tags,
+  account,
+  sourceUrl,
+  sending,
+  onEditCrop,
+  onTitle,
+  onToggleSeason,
+  onTags,
+  onAccount,
+  onSourceUrl,
+}: {
+  shotUrl: string | null;
+  crop: Rect;
+  title: string;
+  seasons: Season[];
+  tags: string[];
+  account: string;
+  sourceUrl: string;
+  sending: boolean;
+  onEditCrop: () => void;
+  onTitle: (value: string) => void;
+  onToggleSeason: (season: Season) => void;
+  onTags: (tags: string[]) => void;
+  onAccount: (value: string) => void;
+  onSourceUrl: (value: string) => void;
+}) {
+  return (
+    <>
+      {shotUrl ? (
+        <div className="crop-pick">
+          <div className="look-photo">
+            <CroppedImage src={shotUrl} crop={crop} fit="cover" alt="切り抜き後" />
+          </div>
+          <div>
+            <p className="lead">一覧に出す範囲。インスタのボタンや黒帯を除く。1 枚に複数のコーデがあれば、登録案ごとに範囲を分ける。</p>
+            <button type="button" className="link" onClick={onEditCrop} disabled={sending}>
+              切り抜きを直す
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <label className="field">
+        <span>名前（必須）</span>
+        <input type="text" value={title} maxLength={LIMITS.title} placeholder="例：ニット × グレーデニム" onChange={(e) => onTitle(e.target.value)} />
+      </label>
+      <div className="field">
+        <span>季節（1 つ以上）</span>
+        <div className="checks">
+          {SEASONS.map((s) => (
+            <label key={s}>
+              <input type="checkbox" checked={seasons.includes(s)} onChange={() => onToggleSeason(s)} /> {SEASON_LABEL[s]}
+            </label>
+          ))}
+        </div>
+      </div>
+      <TagEditor tags={tags} onChange={onTags} disabled={sending} />
+      <label className="field">
+        <span>インスタのアカウント名</span>
+        <input type="text" value={account} maxLength={LIMITS.account} autoCapitalize="none" onChange={(e) => onAccount(e.target.value)} />
+      </label>
+      <label className="field">
+        <span>元の投稿の URL</span>
+        <input type="url" inputMode="url" autoCapitalize="none" value={sourceUrl} maxLength={LIMITS.url} onChange={(e) => onSourceUrl(e.target.value)} />
+      </label>
+    </>
   );
 }
 
