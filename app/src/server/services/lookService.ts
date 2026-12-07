@@ -1,4 +1,4 @@
-import { FULL_RECT, IMAGE_PREFIX, type Rect, type Season, imageUrl } from "../../shared/domain";
+import { CATEGORIES, type Category, FULL_RECT, IMAGE_PREFIX, LIMITS, type Rect, type Season, imageUrl } from "../../shared/domain";
 import { AppError, notFound } from "../errors";
 import { isForeignKeyError } from "../http";
 import type { ParsedLookUpdate, ParsedNewLook } from "../validation";
@@ -6,6 +6,7 @@ import { ImageStore } from "./imageStore";
 import { insertTagStatements, replaceTagStatements } from "./lookTags";
 
 const MISSING_ITEMS = "選んだアイテムの中に、見つからないものがある。選び直してから保存する";
+const ALREADY_IN_LOOK = "このアイテムは、もうこのコーデに入っている（お手本か代用として）";
 
 // コーデの作成・更新・削除。どれも 1 回の batch（1 つのトランザクション）で行い、途中で失敗したら何も変えない
 export class LookService {
@@ -65,6 +66,42 @@ export class LookService {
       );
     });
     await this.runBatch(statements);
+  }
+
+  // 登録済みのアイテムを 1 点、お手本としてコーデに足す（コーデの詳細の「アイテムを足す」）。
+  // 枠は種類の順（アウター → トップス → …）の位置に差し込み、同じ種類の枠があればその後ろに置く。
+  // すでにお手本か代用として入っているアイテム、上限を超える数は断る
+  async addItem(id: string, itemId: string): Promise<{ slotId: string }> {
+    await this.assertLookExists(id);
+    const item = await this.db.prepare("SELECT category FROM items WHERE id = ?1").bind(itemId).first<{ category: Category }>();
+    if (!item) throw notFound("アイテム");
+    const { results: slots } = await this.db
+      .prepare(
+        `SELECT s.id, s.item_id, s.substitute_item_id, i.category FROM slots s JOIN items i ON i.id = s.item_id
+         WHERE s.look_id = ?1 ORDER BY s.position, s.id`,
+      )
+      .bind(id)
+      .all<{ id: string; item_id: string; substitute_item_id: string | null; category: Category }>();
+    if (slots.some((slot) => slot.item_id === itemId || slot.substitute_item_id === itemId)) throw new AppError(409, ALREADY_IN_LOOK);
+    if (slots.length >= LIMITS.itemsPerLook) throw new AppError(409, `アイテムは ${LIMITS.itemsPerLook} 点までにする`);
+
+    const rank = (category: Category) => CATEGORIES.indexOf(category);
+    const following = slots.findIndex((slot) => rank(slot.category) > rank(item.category));
+    const insertAt = following === -1 ? slots.length : following;
+    const slotId = crypto.randomUUID();
+    const order = [...slots.map((slot) => slot.id)];
+    order.splice(insertAt, 0, slotId);
+    await this.runBatch([
+      // 同じアイテムが同時に足されても 2 枠にならないよう、入っていないときだけ入れる
+      this.db
+        .prepare(
+          `INSERT INTO slots (id, look_id, item_id, position)
+           SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM slots WHERE look_id = ?2 AND (item_id = ?3 OR substitute_item_id = ?3))`,
+        )
+        .bind(slotId, id, itemId, insertAt),
+      ...order.map((slot, position) => this.db.prepare("UPDATE slots SET position = ?2 WHERE id = ?1").bind(slot, position)),
+    ]);
+    return { slotId };
   }
 
   // コーデと、その枠・季節・タグ・着た写真の行を消す。アイテムは消さない。

@@ -76,6 +76,8 @@ export const api = {
   look: (id: string) => request<LookDetail>(`/api/looks/${enc(id)}`),
   createLook: (input: NewLookInput) => request<{ id: string }>("/api/looks", sendJson("POST", input)),
   updateLook: (id: string, input: LookUpdateInput) => request<OkResponse>(`/api/looks/${enc(id)}`, sendJson("PUT", input)),
+  // 登録済みのアイテムを 1 点、お手本としてコーデに足す（種類の順の位置に入る）
+  addLookItem: (id: string, itemId: string) => request<{ slotId: string }>(`/api/looks/${enc(id)}/slots`, sendJson("POST", { itemId })),
   deleteLook: (id: string) => request<OkResponse>(`/api/looks/${enc(id)}`, del),
   setLookImage: (id: string, image: Blob) => request<{ imageUrl: string }>(`/api/looks/${enc(id)}/image`, sendImage("PUT", image)),
   removeLookImage: (id: string) => request<OkResponse>(`/api/looks/${enc(id)}/image`, del),
@@ -97,6 +99,7 @@ export const api = {
   setOwned: (id: string, owned: boolean) => request<OwnedResponse>(`/api/items/${enc(id)}/owned`, sendJson("PUT", { owned })),
   deleteItem: (id: string) => request<DeleteItemResponse>(`/api/items/${enc(id)}`, del),
   setItemImage: (id: string, image: Blob) => request<{ imageUrl: string }>(`/api/items/${enc(id)}/image`, sendImage("PUT", image)),
+  setItemCrop: (id: string, crop: Rect) => request<OkResponse>(`/api/items/${enc(id)}/crop`, sendJson("PUT", crop)),
   removeItemImage: (id: string) => request<OkResponse>(`/api/items/${enc(id)}/image`, del),
 
   assignSubstitute: (slotId: string, itemId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/substitute`, sendJson("PUT", { itemId })),

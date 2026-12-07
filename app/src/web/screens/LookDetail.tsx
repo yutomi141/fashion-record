@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CATEGORY_LABEL, type ItemSummary, type LookDetail as LookDetailData, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
+import { CATEGORIES, CATEGORY_LABEL, type ItemSummary, LIMITS, type LookDetail as LookDetailData, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
 import { CropEditor } from "../components/CropEditor";
 import { GlassButton } from "../components/liquid-glass/glass-button";
 import { ItemName, ItemThumb, LookCover, Meter, OWN_FLIP_MS, StatusMessage, itemPlain, itemSpec } from "../components/parts";
@@ -17,7 +17,15 @@ const OWN_PHOTO_PREFIX = "/img/looks/";
 const CELEBRATE_MS = 900;
 
 // notice は、代用を選ぶシートの上に出す知らせ（追加した服を代用にできなかった理由）
-type SheetState = { kind: "none" } | { kind: "sub"; slot: Slot; notice?: string } | { kind: "addOwned"; slot: Slot } | { kind: "edit" } | { kind: "crop" };
+// add は「アイテムを足す」のシート（notice は、登録した服を足せなかった理由）、addNew はそこから服を登録する画面
+type SheetState =
+  | { kind: "none" }
+  | { kind: "sub"; slot: Slot; notice?: string }
+  | { kind: "addOwned"; slot: Slot }
+  | { kind: "add"; notice?: string }
+  | { kind: "addNew" }
+  | { kind: "edit" }
+  | { kind: "crop" };
 
 // 枠 1 つ分の行。所有の切り替え・代用を選ぶシートを開く・代用の解除・コーデから外す。
 // 代用があるときは、実際に着る代用のアイテムを主役にし、お手本は小さな注記に下げる。
@@ -222,6 +230,92 @@ function SubstitutePicker({
   );
 }
 
+// 登録済みのアイテムを、お手本としてコーデに足す。種類ごとに分けて、所有 → 気になるの順に並べる。
+// すでにお手本か代用として入っているアイテムは出さない。一覧に無い服は「服を登録して足す」から登録してそのまま足す
+function AddItemPicker({
+  look,
+  notice,
+  onDone,
+  onAddNew,
+  onCancel,
+}: {
+  look: LookDetailData;
+  notice?: string;
+  onDone: () => void;
+  onAddNew: () => void;
+  onCancel: () => void;
+}) {
+  const version = useDataVersion();
+  const candidates = useLoad(() => api.items(), `add:${look.id}:${version}`);
+  const { busy, error, run } = useBusy();
+  const inLook = new Set(look.slots.flatMap((slot) => [slot.item.id, ...(slot.substitute ? [slot.substitute.id] : [])]));
+  const others = (candidates.data?.items ?? []).filter((item) => !inLook.has(item.id));
+  const groups = CATEGORIES.map((category) => ({
+    category,
+    items: others.filter((item) => item.category === category).sort((a, b) => Number(b.owned) - Number(a.owned)),
+  })).filter((group) => group.items.length > 0);
+  const full = look.slots.length >= LIMITS.itemsPerLook;
+
+  const pick = (item: ItemSummary) =>
+    run(async () => {
+      try {
+        await api.addLookItem(look.id, item.id);
+      } finally {
+        notifyDataChanged();
+      }
+      showToast(`「${itemPlain(item)}」をコーデに足した`);
+      onDone();
+    });
+
+  return (
+    <div>
+      <h2>アイテムを足す</h2>
+      <p className="lead">押した服を、このコーデのお手本として足す。</p>
+      {notice ? (
+        <p className="error" role="alert">
+          {notice}
+        </p>
+      ) : null}
+      {full ? <p className="field-note">アイテムは {LIMITS.itemsPerLook} 点までなので、これ以上は足せない。</p> : null}
+      {candidates.data ? (
+        groups.length > 0 ? (
+          groups.map((group) => (
+            <div key={group.category}>
+              <div className="section-label">{CATEGORY_LABEL[group.category]}</div>
+              {group.items.map((item) => (
+                <button type="button" className="pick" key={item.id} onClick={() => pick(item)} disabled={busy || full}>
+                  <ItemThumb item={item} />
+                  <span>
+                    <span className="item-name">
+                      <ItemName item={item} />
+                    </span>
+                    <span className="item-spec">{[item.owned ? "所有" : "気になる", itemSpec(item)].filter(Boolean).join("・")}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ))
+        ) : (
+          <p className="field-note">足せる服がまだ無い。「服を登録して足す」から登録する</p>
+        )
+      ) : (
+        <StatusMessage loading={candidates.loading} error={candidates.error} onRetry={candidates.reload} />
+      )}
+      <p className="error" role="alert">
+        {error}
+      </p>
+      <div className="actions">
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          やめる
+        </button>
+        <button type="button" className="btn primary" onClick={onAddNew} disabled={busy || full}>
+          服を登録して足す
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // 着た写真。追加（端末の今日の日付を付ける）・表示・削除
 function WornPhotos({ lookId, photos }: { lookId: string; photos: WornPhoto[] }) {
   const { busy, error, run } = useBusy();
@@ -315,6 +409,18 @@ function LookBody({ look }: { look: LookDetailData }) {
       closeSheet();
     } catch (e) {
       setSheet({ kind: "sub", slot, notice: `服は登録した。代用にはできなかった（${errorText(e, "通信に失敗した")}）` });
+    }
+  };
+  // 「服を登録して足す」で登録した服を、そのままこのコーデに足す。足せなければ、理由を付けて選ぶシートへ戻す
+  const addRegistered = async (itemId: string) => {
+    try {
+      await api.addLookItem(look.id, itemId);
+      notifyDataChanged();
+      showToast("服を登録して、コーデに足した");
+      closeSheet();
+    } catch (e) {
+      notifyDataChanged();
+      setSheet({ kind: "add", notice: `服は登録した。コーデには足せなかった（${errorText(e, "通信に失敗した")}）` });
     }
   };
   // コーデから外す。外すとアイテムも消えるかはサーバーに聞き、確認の文に出す。
@@ -442,6 +548,9 @@ function LookBody({ look }: { look: LookDetailData }) {
             onRemove={() => void removeSlot(slot)}
           />
         ))}
+        <button type="button" className="link add-slot" onClick={() => setSheet({ kind: "add" })} disabled={busy}>
+          ＋ アイテムを足す
+        </button>
         <p className="error" role="alert">
           {error}
         </p>
@@ -475,6 +584,12 @@ function LookBody({ look }: { look: LookDetailData }) {
             onCancel={() => setSheet({ kind: "sub", slot: sheet.slot })}
             onDone={(id) => assignAdded(sheet.slot, id)}
           />
+        ) : null}
+        {sheet.kind === "add" ? (
+          <AddItemPicker look={look} notice={sheet.notice} onDone={closeSheet} onCancel={closeSheet} onAddNew={() => setSheet({ kind: "addNew" })} />
+        ) : null}
+        {sheet.kind === "addNew" ? (
+          <ItemForm mode={{ kind: "create" }} quietDone onCancel={() => setSheet({ kind: "add" })} onDone={(id) => addRegistered(id)} />
         ) : null}
         {sheet.kind === "edit" ? <LookForm mode={{ kind: "edit", look }} onCancel={closeSheet} onDone={closeSheet} /> : null}
         {sheet.kind === "crop" && look.imageUrl ? (

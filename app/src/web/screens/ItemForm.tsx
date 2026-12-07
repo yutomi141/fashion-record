@@ -164,7 +164,7 @@ export function ItemForm({
       <div className="field">
         <span>{editing?.imageUrl ? "写真を変える（任意）" : "写真（任意）"}</span>
         <FilePick label="写真を選ぶ" file={photo} onChange={setPhoto} disabled={busy} />
-        <p className="field-note">背景を切り抜いた PNG は、透明のまま保存する</p>
+        <p className="field-note">背景を切り抜いた PNG は、透明のまま保存する。商品ページのスクショでもよい。登録したあと、アイテムの詳細の「切り抜く」で服の部分だけにできる</p>
       </div>
       {editing ? null : (
         <div className="field checks">

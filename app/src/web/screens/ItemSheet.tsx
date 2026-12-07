@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { CATEGORY_LABEL, type ItemDetail, type LookSummary, type SlotPiece } from "../../shared/domain";
+import { CATEGORY_LABEL, FULL_RECT, type ItemDetail, type LookSummary, type SlotPiece } from "../../shared/domain";
+import { CropEditor } from "../components/CropEditor";
 import { ItemName, ItemThumb, LookCover, OWN_FLIP_MS, StatusMessage, itemSpec } from "../components/parts";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
@@ -19,7 +20,7 @@ function usedRole(look: LookSummary, itemId: string): string {
   return asSubstitute ? "代用で着る" : "お手本";
 }
 
-function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: () => void; onClose: () => void }) {
+function ItemDetailBody({ item, onEdit, onCrop, onClose }: { item: ItemDetail; onEdit: () => void; onCrop: () => void; onClose: () => void }) {
   const { busy, error, run } = useBusy();
   const flip = useChangePulse(item.owned, OWN_FLIP_MS);
 
@@ -113,9 +114,14 @@ function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: (
           直す
         </button>
         {item.imageUrl ? (
-          <button type="button" className="btn" onClick={removeImage} disabled={busy}>
-            写真を外す
-          </button>
+          <>
+            <button type="button" className="btn" onClick={onCrop} disabled={busy}>
+              切り抜く
+            </button>
+            <button type="button" className="btn" onClick={removeImage} disabled={busy}>
+              写真を外す
+            </button>
+          </>
         ) : null}
         <button type="button" className="btn danger" onClick={remove} disabled={busy}>
           削除
@@ -130,21 +136,35 @@ function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: (
 // アイテムの詳細のシート。商品情報・所有の切り替え・使っているコーデ・編集・削除
 export function ItemSheet({ itemId, onClose }: { itemId: string | null; onClose: () => void }) {
   const version = useDataVersion();
-  const [editing, setEditing] = useState(false);
+  // 詳細・直す・切り抜く のどれを出しているか
+  const [view, setView] = useState<"detail" | "edit" | "crop">("detail");
   const loaded = useLoad(() => (itemId ? api.item(itemId) : Promise.resolve(null)), `${itemId ?? ""}:${version}`);
   const close = () => {
-    setEditing(false);
+    setView("detail");
     onClose();
   };
   const item = loaded.data && loaded.data.id === itemId ? loaded.data : null;
+  const back = () => setView("detail");
 
   return (
     <Sheet open={itemId !== null} onClose={close} label="アイテムの詳細">
       {item ? (
-        editing ? (
-          <ItemForm mode={{ kind: "edit", item }} onCancel={() => setEditing(false)} onDone={() => setEditing(false)} />
+        view === "edit" ? (
+          <ItemForm mode={{ kind: "edit", item }} onCancel={back} onDone={back} />
+        ) : view === "crop" && item.imageUrl ? (
+          <CropEditor
+            src={item.imageUrl}
+            initial={item.crop ?? FULL_RECT}
+            onCancel={back}
+            onSave={async (crop) => {
+              await api.setItemCrop(item.id, crop);
+              notifyDataChanged();
+              showToast("切り抜き範囲を保存した");
+              back();
+            }}
+          />
         ) : (
-          <ItemDetailBody item={item} onEdit={() => setEditing(true)} onClose={close} />
+          <ItemDetailBody item={item} onEdit={() => setView("edit")} onCrop={() => setView("crop")} onClose={close} />
         )
       ) : (
         <StatusMessage loading={loaded.loading} error={loaded.error} onRetry={loaded.reload} />

@@ -503,6 +503,34 @@ describe("商品画像の取り込み", () => {
     expect(await count("product_images")).toBe(0);
   });
 
+  it("ユニクロ・GU は商品ページを読まず、商品番号と色の番号から画像の URL を組み立てて取る", async () => {
+    const uq = "https://www.uniqlo.com/jp/ja/products/E465193-000/00?colorDisplayCode=06&sizeDisplayCode=004";
+    const gu = "https://www.gu-global.com/jp/ja/products/E361310-000/00?colorDisplayCode=07";
+    const fetcher = fakeFetcher({
+      "https://image.uniqlo.com/UQ/ST3/jp/imagesgoods/465193/item/jpgoods_06_465193_3x4.jpg": () => imageResponse(JPEG, "image/jpeg"),
+      "https://image.uniqlo.com/GU/ST3/jp/imagesgoods/361310/item/jpgoods_07_361310_3x4.jpg": () => imageResponse(JPEG, "image/jpeg"),
+    });
+    const importer = new ProductImageImporter(env.DB, env.IMAGES, fetcher);
+    expect(await importer.import(uq, null)).toMatchObject({ imageUrl: "https://image.uniqlo.com/UQ/ST3/jp/imagesgoods/465193/item/jpgoods_06_465193_3x4.jpg" });
+    expect(await importer.import(gu, null)).toMatchObject({ imageUrl: "https://image.uniqlo.com/GU/ST3/jp/imagesgoods/361310/item/jpgoods_07_361310_3x4.jpg" });
+    // 商品ページそのものは読みにいかない
+    expect(fetcher.calls).toHaveLength(2);
+  });
+
+  it("商品ページを取れないと分かっているサイトでは、失敗の文に画像の URL を渡す案内を足す", async () => {
+    const zozo = "https://zozo.jp/shop/astronomy/goods/105369720/";
+    const forbidden = new ProductImageImporter(env.DB, env.IMAGES, fakeFetcher({ [zozo]: () => new Response("", { status: 403 }) }));
+    await expect(forbidden.import(zozo, null)).rejects.toThrow("c.imgz.jp");
+    // 色の番号が無いユニクロの URL はページを読み、og:image が無ければ色の番号か画像の URL を案内する
+    const noColor = "https://www.uniqlo.com/jp/ja/products/E465193-000/00";
+    const bare = new ProductImageImporter(
+      env.DB, env.IMAGES,
+      fakeFetcher({ [noColor]: () => new Response("<html></html>", { headers: { "Content-Type": "text/html" } }) }),
+    );
+    await expect(bare.import(noColor, null)).rejects.toThrow("colorDisplayCode");
+    expect(await count("product_images")).toBe(0);
+  });
+
   it("画像の種類と大きさを確かめる（Content-Length が無い場合は読みながら打ち切る）", async () => {
     const url = "https://shop.example.com/x";
     const before = await r2Count("items/");

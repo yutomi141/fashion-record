@@ -91,6 +91,34 @@ const decodeEntities = (value: string) =>
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
 
+// ユニクロと GU の商品ページは、画像の指定（og:image）を表示のあとで組み立てるため、サーバーが読むページには無い。
+// 画像の URL は商品番号（E の後の 6 桁）と色の番号（colorDisplayCode）で決まるので、ページを読まずに組み立てる。
+// 色の番号が URL に無いときは決められないので null を返す（ページを読みにいき、失敗の文で案内する）
+const UNIQLO_FAMILY: Record<string, string> = { "www.uniqlo.com": "UQ", "www.gu-global.com": "GU" };
+const UNIQLO_PRODUCT_PATH = /^\/jp\/ja\/products\/E(\d{6})-\d{3}(?:\/\d{2})?\/?$/;
+const COLOR_CODE = /^\d{2}$/;
+
+export function knownImageUrl(url: URL): URL | null {
+  const brand = UNIQLO_FAMILY[url.hostname];
+  if (!brand) return null;
+  const code = UNIQLO_PRODUCT_PATH.exec(url.pathname)?.[1];
+  const color = url.searchParams.get("colorDisplayCode");
+  if (!code || !color || !COLOR_CODE.test(color)) return null;
+  return new URL(`https://image.uniqlo.com/${brand}/ST3/jp/imagesgoods/${code}/item/jpgoods_${color}_${code}_3x4.jpg`);
+}
+
+// 商品ページから画像を取れないと分かっているサイトの案内（取得に失敗したときの文に足す）
+export function shopHint(url: URL): string | null {
+  const host = url.hostname;
+  if (host === "zozo.jp" || host.endsWith(".zozo.jp")) {
+    return "ZOZOTOWN の商品ページはサーバーから読めないので、ページに出ている商品画像の URL（https://c.imgz.jp/…）を渡す";
+  }
+  if (UNIQLO_FAMILY[host]) {
+    return "商品ページの URL に色の番号（colorDisplayCode=06 など）を付けて渡すか、商品画像の URL（https://image.uniqlo.com/…）を渡す";
+  }
+  return null;
+}
+
 // HTML の meta から商品画像の URL を探す（og:image を優先）
 export function findOgImage(html: string): string | null {
   const found = new Map<string, string>();
@@ -211,8 +239,25 @@ export class ProductImageImporter {
     return existing;
   }
 
-  // URL の先が画像ならそのまま、HTML なら og:image の先を取得する
+  // 商品番号から画像の URL が決まるサイトは、ページを読まずにその画像を取る。
+  // それ以外は、URL の先が画像ならそのまま、HTML なら og:image の先を取得する。
+  // 商品ページを取れないと分かっているサイトでは、失敗の文に画像の URL を渡す案内を足す
   private async fetchImage(url: URL): Promise<{ bytes: Uint8Array; type: ImageType; imageUrl: string }> {
+    const known = knownImageUrl(url);
+    if (known) {
+      const res = await this.follow(known);
+      return this.readImage(res.response, res.url);
+    }
+    try {
+      return await this.fetchFromPage(url);
+    } catch (e) {
+      const hint = shopHint(url);
+      if (hint && e instanceof AppError) throw new AppError(e.status, `${e.message}。${hint}`);
+      throw e;
+    }
+  }
+
+  private async fetchFromPage(url: URL): Promise<{ bytes: Uint8Array; type: ImageType; imageUrl: string }> {
     const first = await this.follow(url);
     const firstType = contentTypeOf(first.response);
     if (!HTML_TYPES.includes(firstType)) return this.readImage(first.response, first.url);

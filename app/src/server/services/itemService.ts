@@ -1,4 +1,4 @@
-import { IMAGE_PREFIX, type OwnedResponse, imageUrl } from "../../shared/domain";
+import { IMAGE_PREFIX, type OwnedResponse, type Rect, imageUrl } from "../../shared/domain";
 import { AppError, notFound } from "../errors";
 import { isForeignKeyError } from "../http";
 import { ItemQueries } from "../queries/itemQueries";
@@ -87,6 +87,17 @@ export class ItemService {
     });
     await this.removeUnusedImage(before);
     return { imageUrl: imageUrl(key) ?? "" };
+  }
+
+  // 写真の切り抜き範囲を変える。写真の無いアイテムには付けられない
+  async setCrop(id: string, crop: Rect): Promise<void> {
+    const result = await this.db
+      .prepare("UPDATE items SET crop_x = ?2, crop_y = ?3, crop_w = ?4, crop_h = ?5 WHERE id = ?1 AND image_key IS NOT NULL")
+      .bind(id, crop.x, crop.y, crop.w, crop.h)
+      .run();
+    if (result.meta.changes) return;
+    await this.imageKeyOf(id);
+    throw new AppError(409, "写真の無いアイテムは切り抜けない。先に写真を付ける");
   }
 
   async removeImage(id: string): Promise<void> {

@@ -5,7 +5,7 @@ import { parseQuery, readForm, readJson } from "../http";
 import { LookQueries } from "../queries/lookQueries";
 import { LookService } from "../services/lookService";
 import { WornPhotoService } from "../services/wornPhotoService";
-import { lookUpdateSchema, newLookSchema, parseTagQuery, parseWith, rectSchema, wornOnSchema } from "../validation";
+import { lookItemSchema, lookUpdateSchema, newLookSchema, parseTagQuery, parseWith, rectSchema, wornOnSchema } from "../validation";
 
 // コーデの API（/api/looks）
 export const lookRoutes = new Hono<{ Bindings: Env }>();
@@ -36,6 +36,12 @@ lookRoutes.put("/:id", async (c) => {
   const input = parseWith(lookUpdateSchema, await readJson(c.req.raw));
   await new LookService(c.env.DB, c.env.IMAGES).update(c.req.param("id"), input);
   return c.json({ ok: true } satisfies OkResponse);
+});
+
+// 登録済みのアイテムを 1 点、お手本としてコーデに足す（{ itemId }）。種類の順の位置に入る
+lookRoutes.post("/:id/slots", async (c) => {
+  const { itemId } = parseWith(lookItemSchema, await readJson(c.req.raw));
+  return c.json(await new LookService(c.env.DB, c.env.IMAGES).addItem(c.req.param("id"), itemId), 201);
 });
 
 lookRoutes.delete("/:id", async (c) => {

@@ -4,7 +4,7 @@ import { notFound } from "../errors";
 import { parseQuery, readForm, readJson } from "../http";
 import { ItemQueries } from "../queries/itemQueries";
 import { ItemService } from "../services/itemService";
-import { itemUpdateSchema, newItemInputSchema, ownedSchema, parseWith } from "../validation";
+import { itemUpdateSchema, newItemInputSchema, ownedSchema, parseWith, rectSchema } from "../validation";
 
 // アイテムの API（/api/items）
 export const itemRoutes = new Hono<{ Bindings: Env }>();
@@ -49,6 +49,13 @@ itemRoutes.delete("/:id", async (c) => {
 itemRoutes.put("/:id/image", async (c) => {
   const form = await readForm(c.req);
   return c.json(await new ItemService(c.env.DB, c.env.IMAGES).setImage(c.req.param("id"), form.image));
+});
+
+// 写真の切り抜き範囲（元の画像に対する割合）。商品ページのスクショから服の部分だけを使うときに使う
+itemRoutes.put("/:id/crop", async (c) => {
+  const crop = parseWith(rectSchema, await readJson(c.req.raw));
+  await new ItemService(c.env.DB, c.env.IMAGES).setCrop(c.req.param("id"), crop);
+  return c.json({ ok: true } satisfies OkResponse);
 });
 
 itemRoutes.delete("/:id/image", async (c) => {

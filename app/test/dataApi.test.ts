@@ -783,3 +783,65 @@ describe("代用の解除を伴う操作は、途中で失敗したら何も変�
     expect(await count("items")).toBe(2);
   });
 });
+
+describe("作ったあとのコーデにアイテムを足す（要件定義書 4.2）", () => {
+  const add = (lookId: string, itemId: string) => json("POST", `/api/looks/${lookId}/slots`, { itemId });
+
+  it("種類の順の位置に差し込み、同じ種類があればその後ろに置く", async () => {
+    const tops = await createItem({ name: "シャツ" });
+    const pants = await createItem({ category: "pants", name: "デニム" });
+    const lookId = await createLook([tops, pants]);
+    const outer = await createItem({ category: "outer", name: "コート", owned: true });
+    const inner = await createItem({ category: "inner", name: "タンク" });
+    const tops2 = await createItem({ name: "ニット" });
+    const bag = await createItem({ category: "bag", name: "バッグ" });
+    for (const id of [outer, inner, tops2, bag]) expect((await add(lookId, id)).status).toBe(201);
+    const detail = await look(lookId);
+    expect(detail.slots.map((slot) => [slot.position, slot.item.id])).toEqual([
+      [0, outer],
+      [1, tops],
+      [2, tops2],
+      [3, inner],
+      [4, pants],
+      [5, bag],
+    ]);
+    // 所有のアイテムを足すと、揃った数に入る
+    expect(detail).toMatchObject({ total: 6, filled: 1 });
+  });
+
+  it("お手本か代用としてもう入っているアイテム、無いアイテム・コーデ、上限を超える数は断る", async () => {
+    const model = await createItem({ name: "お手本" });
+    const mine = await createItem({ name: "手持ち", owned: true });
+    const lookId = await createLook([model]);
+    await assign((await slotOf(lookId, model)).id, mine);
+    expect((await add(lookId, model)).status).toBe(409);
+    const dup = await add(lookId, mine);
+    expect(dup.status).toBe(409);
+    expect(await errorOf(dup)).toContain("もうこのコーデに入っている");
+    expect((await add(lookId, "missing")).status).toBe(404);
+    expect((await add("missing", mine)).status).toBe(404);
+    expect((await json("POST", `/api/looks/${lookId}/slots`, {})).status).toBe(400);
+
+    const many = await Promise.all(Array.from({ length: LIMITS.itemsPerLook }, (_, i) => createItem({ name: `服${i}` })));
+    const fullLook = await createLook(many);
+    const over = await add(fullLook, mine);
+    expect(over.status).toBe(409);
+    expect((await look(fullLook)).slots).toHaveLength(LIMITS.itemsPerLook);
+  });
+});
+
+describe("アイテムの写真の切り抜き", () => {
+  it("写真のあるアイテムは切り抜き範囲を保存でき、写真の無いアイテムは断る", async () => {
+    const withImage = await createItem({ name: "スクショから" });
+    await env.DB.prepare("UPDATE items SET image_key = 'items/test-shot' WHERE id = ?1").bind(withImage).run();
+    const crop = { x: 0.1, y: 0.2, w: 0.5, h: 0.6 };
+    expect((await json("PUT", `/api/items/${withImage}/crop`, crop)).status).toBe(200);
+    expect((await getJson<ItemDetail>(`/api/items/${withImage}`)).crop).toEqual(crop);
+
+    const noImage = await createItem({ name: "写真なし" });
+    const res = await json("PUT", `/api/items/${noImage}/crop`, crop);
+    expect(res.status).toBe(409);
+    expect((await json("PUT", "/api/items/missing/crop", crop)).status).toBe(404);
+    expect((await json("PUT", `/api/items/${withImage}/crop`, { x: 0.9, y: 0, w: 0.5, h: 1 })).status).toBe(400);
+  });
+});

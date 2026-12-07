@@ -297,6 +297,9 @@ const importProductImage = defineTool({
   name: "import_product_image",
   description:
     "商品ページか画像の URL を渡すと、サーバーが画像を取得して保存し、キー（imageKey）を返す。商品ページ（HTML）なら og:image の画像を取得する。" +
+    "ユニクロ・GU の商品ページは、URL に色の番号（colorDisplayCode）があれば、その色の商品画像を取る。" +
+    "ZOZOTOWN の商品ページはサーバーから読めないので、ページで見えている商品画像の URL（https://c.imgz.jp/…）をそのまま渡す。" +
+    "ほかのサイトでも商品ページで失敗したら、商品画像そのものの URL を渡す。" +
     "取得先は https だけ。画像は JPEG・PNG・WebP の 8MB まで。同じ URL は再取得せず、前の結果を返す。" +
     "返された imageKey を save_drafts の新しいアイテムの imageKey に入れると、確定のときにアイテムの画像になる。" +
     "itemId を付けると、そのアイテムに画像が無いときに限り、取り込んだ画像を付ける。",

@@ -438,3 +438,6 @@ img.cropped.contain { object-fit: contain; }
 .candidates { margin-top: 10px; }
 .pick.with-action { grid-template-columns: 52px minmax(0, 1fr) auto; }
 .pick .link.quiet { display: block; margin-left: 0; margin-top: 2px; }
+
+/* コーデの詳細の「＋ アイテムを足す」。枠の並びのすぐ下に、枠の左の線にそろえて置く */
+.link.add-slot { display: inline-block; margin: 14px 0 0; padding: 6px 0; font-weight: 600; }
