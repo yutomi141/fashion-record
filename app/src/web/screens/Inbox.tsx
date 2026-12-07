@@ -135,6 +135,7 @@ function DraftView({
       {payload.items.map((item, index) => (
         <DraftItemRow key={index} item={item} items={items} shotUrl={entry.imageUrl} />
       ))}
+      <p className="field-note">要らないアイテムは「直す」で外せる。外したアイテムは登録されない。</p>
       {failure?.key === draft.id ? (
         <p className="error" role="alert">
           {failure.message}

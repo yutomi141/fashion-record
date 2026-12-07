@@ -114,6 +114,23 @@ describe("アイテムの写真", () => {
     expect(await keysUnder("items")).toEqual([]);
   });
 
+  it("コーデから外してアイテムも消えたときは写真も消え、アイテムが残るときは写真も残る", async () => {
+    const gone = await createItem({ name: "補ったニット" });
+    const kept = await createItem({ category: "pants", name: "持っているデニム", owned: true });
+    const other = await createItem({ category: "shoes", name: "靴" });
+    await sendFile("PUT", `/api/items/${gone}/image`, png());
+    await sendFile("PUT", `/api/items/${kept}/image`, png());
+    const lookId = await createLook([gone, kept, other]);
+    const slots = (await getJson<LookDetail>(`/api/looks/${lookId}`)).slots;
+    const slotOf = (itemId: string) => slots.find((s) => s.item.id === itemId)?.id ?? "";
+    const keptKey = keyOf((await getJson<ItemDetail>(`/api/items/${kept}`)).imageUrl);
+
+    expect((await json("DELETE", `/api/slots/${slotOf(gone)}`)).status).toBe(200);
+    expect(await keysUnder("items")).toEqual([keptKey]);
+    expect((await json("DELETE", `/api/slots/${slotOf(kept)}`)).status).toBe(200);
+    expect(await keysUnder("items")).toEqual([keptKey]);
+  });
+
   it("登録案から作ったアイテムが指す未整理のスクショは、写真を外しても置き換えても消さない", async () => {
     const { lookId } = await lookFromDraft();
     const item = (await getJson<LookDetail>(`/api/looks/${lookId}`)).slots[0]?.item;

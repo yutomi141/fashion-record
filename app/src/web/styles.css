@@ -260,6 +260,9 @@ img.cropped.contain { object-fit: contain; }
 .sub-line { grid-column: 2 / -1; margin-top: -4px; font-size: 12px; color: var(--ink-2); display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
 .sub-line b { color: var(--ink); overflow-wrap: anywhere; }
 .sub-line .link.quiet { margin-left: 0; }
+/* 枠の「コーデから外す」。所有の切り替え（右上）と離し、名前の列の下に控えめに置く */
+.slot-remove { grid-column: 2 / -1; margin-top: -8px; }
+.slot-remove .link.quiet { margin-left: 0; font-size: 11px; padding: 4px 0; }
 .section-label { font-size: 12px; color: var(--ink-3); margin: 22px 0 8px; }
 .quiet-box { position: relative; display: block; width: 100%; padding: 14px 16px; text-align: left; background: var(--surface); border-radius: var(--photo-radius); color: var(--ink-2); cursor: pointer; }
 .quiet-box.busy { cursor: default; opacity: 0.7; }

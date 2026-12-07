@@ -195,7 +195,15 @@ export type ItemsResponse = { items: ItemSummary[] };
 export type ItemDetail = Item & { looks: LookSummary[]; modelSlotCount: number; substituteSlotCount: number };
 // 所有の切り替え・削除で、解除した代用の数
 export type OwnedResponse = { item: Item; clearedSubstitutes: number };
-export type DeleteItemResponse = { ok: true; clearedSubstitutes: number };
+// removedFromLooks は、お手本として入っていて外した枠の数
+export type DeleteItemResponse = { ok: true; clearedSubstitutes: number; removedFromLooks: number };
+
+// 枠を「コーデから外す」前の確認。
+// deletesItem: 外すとアイテムも一緒に削除する（所有しておらず、ほかの枠でお手本にも代用にも使われていない）
+// lastSlot: コーデの最後の 1 点なので外せない
+export type SlotRemovalPreview = { deletesItem: boolean; lastSlot: boolean };
+// 枠を外した結果。itemDeleted は、お手本のアイテムも一緒に削除したか
+export type RemoveSlotResponse = { ok: true; itemDeleted: boolean };
 
 export type ApiKeySummary = { id: string; name: string; createdAt: string; revokedAt: string | null };
 export type GrantSummary = { id: string; name: string; redirectUri: string | null; createdAt: string };

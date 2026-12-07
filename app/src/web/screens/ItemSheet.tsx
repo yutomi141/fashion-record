@@ -28,16 +28,23 @@ function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: (
       showToast("写真を外した");
     });
 
+  // お手本として使っているコーデ。削除すると、これらのコーデから外れる
+  const modelLooks = item.looks.filter((look) => look.pieces.some((piece) => piece.item.id === item.id));
+  // このアイテムだけのコーデがあると、サーバーが名前を出して断る。確認を出さずに送り、その文をそのまま出す
+  const leavesEmpty = modelLooks.some((look) => look.pieces.every((piece) => piece.item.id === item.id));
+
   const remove = () => {
-    const question =
-      item.substituteSlotCount > 0
-        ? `このアイテムは ${item.substituteSlotCount} 件の枠で代用に使われている。代用を外して削除する？`
-        : "このアイテムを削除する？元に戻せない。";
-    if (!window.confirm(question)) return;
+    if (!leavesEmpty) {
+      const parts = [
+        modelLooks.length > 0 ? `${modelLooks.map((look) => `「${look.title}」`).join("")}で使っている。これらのコーデから外して削除する。` : "",
+        item.substituteSlotCount > 0 ? `${item.substituteSlotCount} 件の枠で代用に使っている。代用を外して削除する。` : "",
+      ].join("");
+      if (!window.confirm(`${parts || "このアイテムを削除する。"}元に戻せない。よい？`)) return;
+    }
     void run(async () => {
-      await api.deleteItem(item.id);
+      const { removedFromLooks } = await api.deleteItem(item.id);
       notifyDataChanged();
-      showToast("アイテムを削除した");
+      showToast(removedFromLooks > 0 ? `アイテムを削除した（${removedFromLooks} 件のコーデから外した）` : "アイテムを削除した");
       onClose();
     });
   };
@@ -92,13 +99,11 @@ function ItemDetailBody({ item, onEdit, onClose }: { item: ItemDetail; onEdit: (
             写真を外す
           </button>
         ) : null}
-        {item.modelSlotCount === 0 ? (
-          <button type="button" className="btn danger" onClick={remove} disabled={busy}>
-            削除
-          </button>
-        ) : null}
+        <button type="button" className="btn danger" onClick={remove} disabled={busy}>
+          削除
+        </button>
       </div>
-      {item.modelSlotCount > 0 ? <p className="field-note">コーデのお手本に入っているため削除できない。先にコーデから外す。</p> : null}
+      {modelLooks.length > 0 ? <p className="field-note">削除すると、使っているコーデからも外れる。</p> : null}
     </>
   );
 }

@@ -17,7 +17,9 @@ import type {
   OwnedResponse,
   OwnershipFilter,
   Rect,
+  RemoveSlotResponse,
   Season,
+  SlotRemovalPreview,
   TagsResponse,
 } from "../../shared/domain";
 import type { BackupData, BackupStatus, RestoreCheckResponse, RestoreResponse } from "../../shared/backup";
@@ -98,6 +100,8 @@ export const api = {
 
   assignSubstitute: (slotId: string, itemId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/substitute`, sendJson("PUT", { itemId })),
   clearSubstitute: (slotId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/substitute`, del),
+  slotRemoval: (slotId: string) => request<SlotRemovalPreview>(`/api/slots/${enc(slotId)}/removal`, { cache: "no-store" }),
+  removeSlot: (slotId: string) => request<RemoveSlotResponse>(`/api/slots/${enc(slotId)}`, del),
 
   inbox: () => request<{ inbox: InboxEntry[] }>("/api/inbox"),
   upload: (image: Blob, width: number, height: number) =>

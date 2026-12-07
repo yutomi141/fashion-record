@@ -5,7 +5,7 @@ import { ItemQueries } from "../queries/itemQueries";
 import type { ParsedItemUpdate, ParsedNewItemInput } from "../validation";
 import { ImageStore } from "./imageStore";
 
-const USED_AS_MODEL = "コーデの枠でお手本として使われているアイテムは削除できない。先にコーデから外す";
+const STATE_CHANGED = "コーデの状態が変わったため削除できなかった。開き直してから、もう一度試す";
 
 // アイテムの作成・更新・所有の切り替え・削除。
 // 代用の解除が伴う操作は、アイテムの変更と同じ batch（1 つのトランザクション）で行い、途中で失敗したら何も変えない
@@ -119,26 +119,55 @@ export class ItemService {
     return row.image_key;
   }
 
-  // お手本として使われているアイテムは削除できない。代用としてだけ使われているアイテムは、代用を解除してから削除する。
-  // 行を消せたら、アイテムが持ち主の写真も消す
-  async delete(id: string): Promise<{ clearedSubstitutes: number }> {
-    const row = await this.db
-      .prepare("SELECT image_key, EXISTS (SELECT 1 FROM slots WHERE item_id = ?1) AS used_as_model FROM items WHERE id = ?1")
-      .bind(id)
-      .first<{ image_key: string | null; used_as_model: number }>();
+  // アイテムを削除する。お手本として使っているコーデからは枠ごと外し、代用にしている枠は代用を解除する。
+  // 削除すると 1 点も残らなくなるコーデがあれば、何も変えずに拒否する。
+  // 代用の解除・枠の削除・アイテムの削除は 1 回の batch で行う。行を消せたら、アイテムが持ち主の写真も消す
+  async delete(id: string): Promise<{ clearedSubstitutes: number; removedFromLooks: number }> {
+    const row = await this.db.prepare("SELECT image_key FROM items WHERE id = ?1").bind(id).first<{ image_key: string | null }>();
     if (!row) throw notFound("アイテム");
-    if (row.used_as_model) throw new AppError(409, USED_AS_MODEL);
+    await this.assertNoLookEmptied(id);
     try {
-      const [cleared] = await this.db.batch([
+      const [cleared, removed] = await this.db.batch([
         this.db.prepare("UPDATE slots SET substitute_item_id = NULL WHERE substitute_item_id = ?1").bind(id),
+        // ほかのアイテムが残るコーデの枠だけを消す。確かめた後に、このアイテムだけのコーデになっていたら枠が残り、
+        // 次のアイテムの削除が外部キーの違反になって batch 全体が取り消される
+        this.db
+          .prepare(
+            `DELETE FROM slots WHERE item_id = ?1
+               AND EXISTS (SELECT 1 FROM slots o WHERE o.look_id = slots.look_id AND o.item_id != ?1)`,
+          )
+          .bind(id),
         this.db.prepare("DELETE FROM items WHERE id = ?1").bind(id),
       ]);
       await this.removeUnusedImage(row.image_key);
-      return { clearedSubstitutes: cleared?.meta.changes ?? 0 };
+      return { clearedSubstitutes: cleared?.meta.changes ?? 0, removedFromLooks: removed?.meta.changes ?? 0 };
     } catch (e) {
-      // 確かめた後にお手本として使われた場合は、外部キーの違反として batch 全体が取り消される
-      if (isForeignKeyError(e)) throw new AppError(409, USED_AS_MODEL);
+      if (isForeignKeyError(e)) {
+        await this.assertNoLookEmptied(id);
+        throw new AppError(409, STATE_CHANGED);
+      }
       throw e;
     }
+  }
+
+  // このアイテムだけでできているコーデがあれば、その名前を出して拒否する
+  private async assertNoLookEmptied(id: string): Promise<void> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT l.title FROM looks l
+         WHERE EXISTS (SELECT 1 FROM slots WHERE look_id = l.id AND item_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM slots WHERE look_id = l.id AND item_id != ?1)
+         ORDER BY l.created_at, l.id`,
+      )
+      .bind(id)
+      .all<{ title: string }>();
+    if (results.length === 0) return;
+    const titles = results.map((look) => `「${look.title}」`).join("");
+    throw new AppError(409, `${titles}は、このアイテムを外すと 1 点も残らないため削除できない。先にそのコーデを削除するか、別のアイテムを足す`);
+  }
+
+  // アイテムが持ち主の写真を、ほかで使われていなければ消す（枠を外してアイテムも消したときに使う）
+  async removeImageIfUnused(key: string | null): Promise<void> {
+    await this.removeUnusedImage(key);
   }
 }

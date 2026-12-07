@@ -258,7 +258,7 @@ export function DraftForm({
             アイテム {index + 1}
             {rows.length > 1 ? (
               <button type="button" className="link quiet" onClick={() => removeRow(row.key)}>
-                外す
+                登録案から外す
               </button>
             ) : null}
           </legend>

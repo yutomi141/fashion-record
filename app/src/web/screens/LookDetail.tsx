@@ -15,7 +15,7 @@ const OWN_PHOTO_PREFIX = "/img/looks/";
 
 type SheetState = { kind: "none" } | { kind: "sub"; slot: Slot } | { kind: "addOwned"; slot: Slot } | { kind: "edit" } | { kind: "crop" };
 
-// 枠 1 つ分の行。所有の切り替え・代用の解除・代用を選ぶシートを開く
+// 枠 1 つ分の行。所有の切り替え・代用の解除・代用を選ぶシートを開く・コーデから外す
 function SlotRow({
   slot,
   busy,
@@ -23,6 +23,7 @@ function SlotRow({
   onPickSub,
   onClearSub,
   onOpenItem,
+  onRemove,
 }: {
   slot: Slot;
   busy: boolean;
@@ -30,6 +31,7 @@ function SlotRow({
   onPickSub: () => void;
   onClearSub: () => void;
   onOpenItem: () => void;
+  onRemove: () => void;
 }) {
   const { item, substitute } = slot;
   return (
@@ -67,6 +69,12 @@ function SlotRow({
           </button>
         </div>
       ) : null}
+      {/* 所有の切り替え（右上）から離すため、左寄せの別の行に置く */}
+      <div className="slot-remove">
+        <button type="button" className="link quiet" onClick={onRemove} disabled={busy}>
+          コーデから外す
+        </button>
+      </div>
     </div>
   );
 }
@@ -205,6 +213,20 @@ function LookBody({ look }: { look: LookDetailData }) {
       notifyDataChanged();
       showToast("代用を外した");
     });
+  // コーデから外す。外すとアイテムも消えるかはサーバーに聞き、確認の文に出す。
+  // 最後の 1 点はサーバーが理由つきで断るので、確認を出さずに送り、その文をそのまま出す
+  const removeSlot = (slot: Slot) =>
+    run(async () => {
+      const preview = look.slots.length > 1 ? await api.slotRemoval(slot.id) : null;
+      if (preview && !preview.lastSlot) {
+        const item = preview.deletesItem ? "ほかで使っていないので、アイテムも削除する。元に戻せない。" : "アイテムは一覧に残る。";
+        const sub = slot.substitute ? "代用の割り当ても外れる（代用にしていたアイテムは残る）。" : "";
+        if (!window.confirm(`「${itemPlain(slot.item)}」をこのコーデから外す？${item}${sub}`)) return;
+      }
+      const { itemDeleted } = await api.removeSlot(slot.id);
+      notifyDataChanged();
+      showToast(itemDeleted ? "コーデから外した（アイテムも削除した）" : "コーデから外した");
+    });
   const setPhoto = (file: File | null) => {
     if (!file) return;
     void run(async () => {
@@ -310,6 +332,7 @@ function LookBody({ look }: { look: LookDetailData }) {
             onPickSub={() => setSheet({ kind: "sub", slot })}
             onClearSub={() => void clearSub(slot)}
             onOpenItem={() => setItemId(slot.item.id)}
+            onRemove={() => void removeSlot(slot)}
           />
         ))}
         <p className="error" role="alert">

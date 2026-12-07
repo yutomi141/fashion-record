@@ -1,6 +1,7 @@
 import { Hono } from "hono";
-import type { OkResponse } from "../../shared/domain";
+import type { OkResponse, RemoveSlotResponse, SlotRemovalPreview } from "../../shared/domain";
 import { readJson } from "../http";
+import { SlotService } from "../services/slotService";
 import { SubstituteService } from "../services/substituteService";
 import { parseWith, substituteSchema } from "../validation";
 
@@ -16,4 +17,15 @@ slotRoutes.put("/:id/substitute", async (c) => {
 slotRoutes.delete("/:id/substitute", async (c) => {
   await new SubstituteService(c.env.DB).clear(c.req.param("id"));
   return c.json({ ok: true } satisfies OkResponse);
+});
+
+// 「コーデから外す」の前の確認。外すとアイテムも消えるか、最後の 1 点か
+slotRoutes.get("/:id/removal", async (c) => {
+  return c.json((await new SlotService(c.env.DB, c.env.IMAGES).preview(c.req.param("id"))) satisfies SlotRemovalPreview);
+});
+
+// 枠をコーデから外す。お手本のアイテムが、所有しておらずほかで使われていなければ、アイテムも削除する
+slotRoutes.delete("/:id", async (c) => {
+  const { itemDeleted } = await new SlotService(c.env.DB, c.env.IMAGES).remove(c.req.param("id"));
+  return c.json({ ok: true, itemDeleted } satisfies RemoveSlotResponse);
 });
