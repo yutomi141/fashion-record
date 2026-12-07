@@ -96,7 +96,10 @@ export const api = {
   upload: (image: Blob, width: number, height: number) =>
     request<{ id: string }>("/api/inbox", sendImage("POST", image, { width: String(width), height: String(height) })),
   createDraft: (inboxId: string, payload: DraftPayload) => request<{ id: string }>(`/api/inbox/${enc(inboxId)}/drafts`, sendJson("POST", payload)),
+  updateDraft: (draftId: string, payload: DraftPayload) => request<OkResponse>(`/api/drafts/${enc(draftId)}`, sendJson("PUT", payload)),
   confirmDraft: (draftId: string) => request<{ lookId: string }>(`/api/drafts/${enc(draftId)}/confirm`, sendJson("POST")),
+  discardDraft: (draftId: string) => request<OkResponse>(`/api/drafts/${enc(draftId)}/discard`, sendJson("POST")),
+  discardInbox: (inboxId: string) => request<OkResponse>(`/api/inbox/${enc(inboxId)}/discard`, sendJson("POST")),
   connections: () => request<ConnectionsResponse>("/api/connections"),
   createKey: (name: string) => request<ApiKeySummary & { key: string }>("/api/keys", sendJson("POST", { name })),
   revokeKey: (id: string) => request<{ ok: true }>(`/api/keys/${enc(id)}`, del),

@@ -259,3 +259,30 @@ img.cropped.contain { object-fit: contain; }
 .closet .nm { font-size: 12px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .closet .use { font-size: 11px; color: var(--ink-3); }
 .closet .use b { color: var(--indigo); margin-right: 6px; }
+
+/* ── 未整理と登録案（第 5 段） ── */
+.page-note.counts { color: var(--ink-3); }
+.waiting > .lead { align-self: center; }
+.before-after { display: grid; grid-template-columns: minmax(0, 5fr) 14px minmax(0, 7fr); align-items: center; gap: 6px; margin: 8px 0 12px; max-width: 250px; }
+.before-after figure { min-width: 0; }
+.before-after img { width: 100%; height: auto; border-radius: var(--photo-radius); background: var(--surface); }
+.before-after figcaption { font-size: 11px; color: var(--ink-3); padding-top: 4px; }
+.before-after .arrow { color: var(--ink-3); text-align: center; }
+.proposal { margin-top: 14px; }
+.proposal.done { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding-bottom: 10px; }
+.proposal-meta { font-size: 12px; color: var(--ink-3); }
+.proposal-done-title { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.draft-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.draft-row .thumb { width: 44px; height: 52px; }
+.actions .btn.wide { flex: 1.6; }
+.entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+.entry-actions .link.quiet { margin-left: 0; }
+.link.danger, .link.quiet.danger { color: var(--danger); }
+.link:disabled { opacity: 0.55; cursor: default; }
+/* 登録案の画面: 切り抜きの確認 */
+.crop-pick { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; align-items: center; margin-top: 12px; }
+.crop-pick .lead { margin-bottom: 4px; }
+.item-fields > .thumb { margin-top: 8px; }
+.candidates { margin-top: 10px; }
+.pick.with-action { grid-template-columns: 52px minmax(0, 1fr) auto; }
+.pick .link.quiet { display: block; margin-left: 0; margin-top: 2px; }

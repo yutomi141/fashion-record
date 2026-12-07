@@ -26,11 +26,13 @@ export function CropEditor({
   initial,
   onSave,
   onCancel,
+  saveLabel = "保存",
 }: {
   src: string;
   initial: Rect;
   onSave: (crop: Rect) => Promise<void>;
   onCancel: () => void;
+  saveLabel?: string;
 }) {
   const [crop, setCrop] = useState<Rect>(() => normalize(initial));
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
@@ -136,7 +138,7 @@ export function CropEditor({
           やめる
         </button>
         <button type="button" className="btn primary" onClick={save} disabled={busy}>
-          {busy ? "保存中" : "保存"}
+          {busy ? "保存中" : saveLabel}
         </button>
       </div>
     </div>
