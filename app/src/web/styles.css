@@ -1,0 +1,43 @@
+/*
+  地の色: #ffffff（本人の指定「暗い画面が嫌」。中立の既定の白）
+  主役の色: #27457a（デニムのインディゴ）。所有の印と主ボタンにだけ使う
+  面と線の灰は主役と同じ色相（約255°）に寄せている
+  書体: 端末の標準（iPhone ではヒラギノ角ゴ）
+*/
+:root {
+  --ground: #ffffff;
+  --surface: #f2f4f7;
+  --surface-2: #e7eaf0;
+  --rule: #e0e4eb;
+  --ink: #161a22;
+  --ink-2: #566074;
+  --ink-3: #8992a3;
+  --indigo: #27457a;
+  --on-indigo: #ffffff;
+  --scrim: rgba(22, 26, 34, 0.38);
+  --nav-bg: rgba(255, 255, 255, 0.92);
+  --danger: #b3402f;
+  --font: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+  --pad: 18px;
+  --nav-h: 58px;
+  --photo-radius: 4px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--ground); -webkit-text-size-adjust: 100%; }
+body {
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--ground);
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+img { display: block; max-width: 100%; }
+:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+#root { max-width: 430px; min-height: 100dvh; margin: 0 auto; overflow-x: clip; }
+.page { padding: calc(env(safe-area-inset-top) + 22px) var(--pad) 0; }

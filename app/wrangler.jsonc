@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // 個人アカウントの account_id は、接続の検証（実装手順の第2段）で本人の確認後に追加する。
+  // それまでは Cloudflare に接続するコマンド（deploy、--remote など）を実行しない。
+  "name": "fukulog",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2026-12-01",
+  "send_metrics": false,
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/img/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fukulog",
+      // ローカルの再現用の仮の ID。本物の ID は第2段で作成したものに置き換える
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "fukulog-images" }]
+}
