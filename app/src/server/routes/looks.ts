@@ -5,18 +5,20 @@ import { parseQuery, readForm, readJson } from "../http";
 import { LookQueries } from "../queries/lookQueries";
 import { LookService } from "../services/lookService";
 import { WornPhotoService } from "../services/wornPhotoService";
-import { lookUpdateSchema, newLookSchema, parseWith, rectSchema, wornOnSchema } from "../validation";
+import { lookUpdateSchema, newLookSchema, parseTagQuery, parseWith, rectSchema, wornOnSchema } from "../validation";
 
 // コーデの API（/api/looks）
 export const lookRoutes = new Hono<{ Bindings: Env }>();
 
-// 一覧。季節と揃い具合で絞り込む。季節ごとの件数は、絞り込みに関係なく全件で数える
+// 一覧。季節・揃い具合・タグで絞り込む。季節ごとの件数は、絞り込みに関係なく全件で数える。
+// tags は、その季節のコーデに付いているタグと件数（揃い具合・タグの絞り込みには左右されない）
 lookRoutes.get("/", async (c) => {
   const season = parseQuery(c.req.query("season"), SEASONS, "季節の指定が正しくない");
   const filter = parseQuery(c.req.query("filter"), LOOK_FILTERS, "絞り込みの指定が正しくない") ?? "all";
+  const tag = parseTagQuery(c.req.query("tag"));
   const queries = new LookQueries(c.env.DB);
-  const [looks, counts] = await Promise.all([queries.list(season, filter), queries.seasonCounts()]);
-  return c.json({ looks, counts } satisfies LooksResponse);
+  const [looks, counts, tags] = await Promise.all([queries.list(season, filter, tag), queries.seasonCounts(), queries.tagCounts(season)]);
+  return c.json({ looks, counts, tags } satisfies LooksResponse);
 });
 
 lookRoutes.get("/:id", async (c) => {

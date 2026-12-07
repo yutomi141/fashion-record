@@ -1,5 +1,12 @@
 import type { Draft, DraftPayload, InboxStatus } from "../../shared/domain";
 
+// 保存してある登録案の JSON を読む。タグを持つ前に保存した登録案は、タグを空の配列にそろえる
+export function readDraftPayload(json: string): DraftPayload {
+  const payload = JSON.parse(json) as Omit<DraftPayload, "tags"> & { tags?: unknown };
+  const tags = Array.isArray(payload.tags) ? payload.tags.filter((tag): tag is string => typeof tag === "string") : [];
+  return { ...payload, tags };
+}
+
 export type InboxOverviewRow = {
   id: string;
   status: InboxStatus;
@@ -70,7 +77,7 @@ export class InboxQueries {
     const drafts = ((draftResult?.results ?? []) as { id: string; edited_by_owner: number; payload: string }[]).map((row) => ({
       id: row.id,
       editedByOwner: row.edited_by_owner === 1,
-      payload: JSON.parse(row.payload) as DraftPayload,
+      payload: readDraftPayload(row.payload),
     }));
     return { inbox, drafts };
   }

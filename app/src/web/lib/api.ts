@@ -18,6 +18,7 @@ import type {
   OwnershipFilter,
   Rect,
   Season,
+  TagsResponse,
 } from "../../shared/domain";
 
 const FALLBACK_ERROR = "通信に失敗した。電波の状態を確かめて、もう一度試す";
@@ -62,7 +63,12 @@ function sendImage(method: "POST" | "PUT", image: Blob, fields: Record<string, s
 const enc = encodeURIComponent;
 
 export const api = {
-  looks: (season: Season, filter: LookFilter) => request<LooksResponse>(`/api/looks?season=${season}&filter=${filter}`),
+  looks: (season: Season, filter: LookFilter, tag: string | null = null) => {
+    const query = new URLSearchParams({ season, filter });
+    if (tag) query.set("tag", tag);
+    return request<LooksResponse>(`/api/looks?${query.toString()}`);
+  },
+  tags: () => request<TagsResponse>("/api/tags"),
   look: (id: string) => request<LookDetail>(`/api/looks/${enc(id)}`),
   createLook: (input: NewLookInput) => request<{ id: string }>("/api/looks", sendJson("POST", input)),
   updateLook: (id: string, input: LookUpdateInput) => request<OkResponse>(`/api/looks/${enc(id)}`, sendJson("PUT", input)),

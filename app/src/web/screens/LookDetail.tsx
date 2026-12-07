@@ -278,6 +278,13 @@ function LookBody({ look }: { look: LookDetailData }) {
           )}
           <span className="season-on">{look.seasons.map((s) => SEASON_LABEL[s]).join("・")}</span>
         </div>
+        {look.tags.length > 0 ? (
+          <ul className="tag-line" aria-label="タグ">
+            {look.tags.map((tag) => (
+              <li key={tag}>{tag}</li>
+            ))}
+          </ul>
+        ) : null}
         <div className="own-line">
           <div className="own-num">
             {look.filled}

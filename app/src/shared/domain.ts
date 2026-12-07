@@ -41,6 +41,9 @@ export const LIMITS = {
   itemsPerLook: 12,
   // 1 枚の未整理に、AI が一度に保存できる登録案の数
   draftsPerSave: 6,
+  // タグ 1 つの文字数と、1 つのコーデに付けられるタグの数
+  tag: 20,
+  tagsPerLook: 10,
   uploadBytes: 8 * 1024 * 1024,
   imageSide: 10_000,
 } as const;
@@ -77,6 +80,8 @@ export type DraftPayload = {
   sourceUrl?: string | null;
   crop: Rect;
   items: DraftItem[];
+  // タグ（任意）。省いた登録案と、タグを持つ前に保存した登録案は、サーバーが読み出すときに空の配列にそろえる
+  tags?: string[];
 };
 
 export type Item = {
@@ -109,6 +114,8 @@ export type LookSummary = {
   filled: number;
   // 枠の並び順
   pieces: SlotPiece[];
+  // タグ（付けた順）
+  tags: string[];
 };
 
 export type Slot = { id: string; position: number; item: Item; substitute: Item | null };
@@ -142,7 +149,12 @@ export type InboxEntry = {
   drafts: Draft[];
 };
 
-export type LooksResponse = { looks: LookSummary[]; counts: Record<Season, number> };
+// タグと、そのタグが付いているコーデの件数。tag は最初に入力された表記
+export type TagCount = { tag: string; count: number };
+// tags は、その季節のコーデに付いているタグ（揃い具合・タグの絞り込みには左右されない）
+export type LooksResponse = { looks: LookSummary[]; counts: Record<Season, number>; tags: TagCount[] };
+// すでに使っているタグ（入力の候補）。件数の多い順
+export type TagsResponse = { tags: TagCount[] };
 export type ApiError = { error: string };
 export type OkResponse = { ok: true };
 export type CreatedResponse = { id: string };
@@ -158,7 +170,8 @@ export type OwnershipFilter = (typeof OWNERSHIP_FILTERS)[number];
 export const OWNERSHIP_FILTER_LABEL: Record<OwnershipFilter, string> = { all: "すべて", owned: "所有", wanted: "気になる" };
 
 // 「自分で組む」コーデの作成。写真と出どころは持たない
-export type NewLookInput = { title: string; seasons: Season[]; itemIds: string[] };
+// tags を省くと、作成ではタグ無し、更新では今のタグのまま
+export type NewLookInput = { title: string; seasons: Season[]; itemIds: string[]; tags?: string[] };
 // コーデの更新。itemIds の並びがそのまま枠の並びになる。残るアイテムの枠は代用を保つ
 export type LookUpdateInput = NewLookInput & { sourceAccount?: string | null; sourceUrl?: string | null };
 

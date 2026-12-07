@@ -2,7 +2,7 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeEach } from "vitest";
 
 // 参照される側が後になる順（消すときに外部キーの制約に当たらない順）
-const TABLES = ["worn_photos", "slots", "look_seasons", "looks", "drafts", "inbox", "items", "api_keys", "product_images"] as const;
+const TABLES = ["worn_photos", "slots", "look_seasons", "look_tags", "looks", "drafts", "inbox", "items", "api_keys", "product_images"] as const;
 
 // 各テストファイルの前に、テーブル定義をローカルの D1 に適用する
 await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);

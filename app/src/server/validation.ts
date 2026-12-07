@@ -9,6 +9,7 @@ import {
   PRODUCT_IMAGE_KEY,
   SEASONS,
 } from "../shared/domain";
+import { mergeTags, tagKey } from "../shared/tags";
 import { AppError } from "./errors";
 
 // 空文字は「未入力」として null にそろえる
@@ -100,6 +101,20 @@ const existingItemSchema = z
   .object({ existingItemId: z.string({ error: "アイテムの指定が正しくない" }).min(1, "アイテムの指定が正しくない").max(64, "アイテムの指定が正しくない").describe("登録済みのアイテムの ID（search_items で探す）") })
   .strict();
 
+// タグ。前後の空白を除き、空は拒否する。表記の違うだけの同じタグは 1 つにまとめ（先に出た表記を残す）、
+// まとめた後の数で上限を確かめる
+export const tagsSchema = z
+  .array(
+    z
+      .string({ error: "タグは文字で入れる" })
+      .trim()
+      .min(1, "空のタグは付けられない")
+      .max(LIMITS.tag, `タグは 1 つ ${LIMITS.tag} 文字までにする`),
+    { error: "タグは文字の配列で入れる" },
+  )
+  .transform((tags) => mergeTags(tags))
+  .refine((tags) => tags.length <= LIMITS.tagsPerLook, `タグは 1 つのコーデに ${LIMITS.tagsPerLook} 個までにする`);
+
 const DUPLICATE_ITEM = "同じアイテムを 1 つのコーデに 2 回入れられない";
 
 const titleSchema = requiredText(LIMITS.title, "名前", "名前を入れる");
@@ -120,6 +135,9 @@ export const draftPayloadSchema = z.object({
       const ids = items.flatMap((item) => ("existingItemId" in item ? [item.existingItemId] : []));
       return new Set(ids).size === ids.length;
     }, DUPLICATE_ITEM),
+  tags: tagsSchema
+    .default([])
+    .describe(`タグ（任意）。本人がコーデを分類する自由な言葉で、写真アプリのアルバム分けのようなもの（例: セットアップ、デート）。1 つ ${LIMITS.tag} 文字まで、${LIMITS.tagsPerLook} 個まで`),
 }) satisfies z.ZodType<DraftPayload, unknown>;
 
 export type ParsedDraftPayload = z.output<typeof draftPayloadSchema>;
@@ -137,6 +155,8 @@ export const newLookSchema = z.object({
   title: titleSchema,
   seasons: seasonsSchema,
   itemIds: itemIdsSchema,
+  // 省くとタグ無しで作る
+  tags: tagsSchema.optional(),
 }) satisfies z.ZodType<NewLookInput, unknown>;
 
 export const lookUpdateSchema = z.object({
@@ -145,7 +165,18 @@ export const lookUpdateSchema = z.object({
   sourceAccount: optionalText(LIMITS.account, "アカウント名"),
   sourceUrl: httpsUrl,
   itemIds: itemIdsSchema,
+  // 省くと今のタグのまま
+  tags: tagsSchema.optional(),
 }) satisfies z.ZodType<LookUpdateInput, unknown>;
+
+// 一覧・検索のタグの指定。照合用の値（tagKey）にそろえて返す。空なら指定なし
+export function parseTagQuery(raw: string | undefined): string | null {
+  if (raw === undefined) return null;
+  const tag = raw.trim();
+  if (tag === "") return null;
+  if (tag.length > LIMITS.tag) throw new AppError(400, "タグの指定が正しくない");
+  return tagKey(tag);
+}
 
 export type ParsedNewLook = z.output<typeof newLookSchema>;
 export type ParsedLookUpdate = z.output<typeof lookUpdateSchema>;

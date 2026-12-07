@@ -9,6 +9,7 @@ import {
   type LookDetail,
   type LooksResponse,
   type OwnedResponse,
+  type TagsResponse,
 } from "../src/shared/domain";
 
 const BASE = "http://localhost";
@@ -145,6 +146,112 @@ describe("コーデの API", () => {
     expect(await count("look_seasons")).toBe(0);
     expect(await count("items")).toBe(1);
     expect((await json("DELETE", `/api/looks/${id}`)).status).toBe(404);
+  });
+});
+
+describe("コーデのタグ", () => {
+  const looksOf = (query: string) => getJson<LooksResponse>(`/api/looks?${query}`);
+
+  it("タグを付けたコーデが、一覧のタグの絞り込みに出る。季節・揃い具合と組み合わせられる", async () => {
+    const owned = await createItem({ name: "所有のニット", owned: true });
+    const want = await createItem({ category: "pants", name: "気になるパンツ" });
+    const setup = await createLook([owned], { title: "セットアップ冬", tags: ["セットアップ", "デート"] });
+    const date = await createLook([owned, want], { title: "デートだけ", tags: ["デート"] });
+    const summer = await createLook([owned], { title: "夏のセットアップ", seasons: ["summer"], tags: ["セットアップ"] });
+    await createLook([owned], { title: "タグ無し" });
+
+    // 一覧と詳細にタグが付く（付けた順）
+    const winter = await looksOf("season=winter&filter=all");
+    expect(winter.looks.find((l) => l.id === setup)?.tags).toEqual(["セットアップ", "デート"]);
+    expect((await look(setup)).tags).toEqual(["セットアップ", "デート"]);
+
+    // タグで絞り込む。表記の違い（全角半角・大文字小文字）は区別しない
+    expect((await looksOf("season=winter&filter=all&tag=" + encodeURIComponent("デート"))).looks.map((l) => l.id).sort()).toEqual([setup, date].sort());
+    expect((await looksOf("season=winter&filter=all&tag=" + encodeURIComponent(" ｾｯﾄｱｯﾌﾟ "))).looks.map((l) => l.id)).toEqual([setup]);
+    expect((await looksOf("season=summer&filter=all&tag=" + encodeURIComponent("セットアップ"))).looks.map((l) => l.id)).toEqual([summer]);
+    // 揃い具合と組み合わせる
+    expect((await looksOf("season=winter&filter=complete&tag=" + encodeURIComponent("デート"))).looks.map((l) => l.id)).toEqual([setup]);
+    expect((await looksOf("season=winter&filter=oneLeft&tag=" + encodeURIComponent("デート"))).looks.map((l) => l.id)).toEqual([date]);
+    expect((await looksOf("season=winter&filter=all&tag=" + encodeURIComponent("無いタグ"))).looks).toEqual([]);
+
+    // その季節のタグと件数。揃い具合・タグの絞り込みには左右されない
+    const expected = [{ tag: "デート", count: 2 }, { tag: "セットアップ", count: 1 }];
+    expect(winter.tags).toEqual(expected);
+    expect((await looksOf("season=winter&filter=oneLeft&tag=" + encodeURIComponent("デート"))).tags).toEqual(expected);
+    expect((await looksOf("season=summer&filter=all")).tags).toEqual([{ tag: "セットアップ", count: 1 }]);
+    expect((await looksOf("season=spring&filter=all")).tags).toEqual([]);
+
+    // すでに使っているタグ（全季節）
+    expect((await getJson<TagsResponse>("/api/tags")).tags).toEqual([{ tag: "セットアップ", count: 2 }, { tag: "デート", count: 2 }]);
+    // 長すぎる指定は拒否する
+    expect((await json("GET", `/api/looks?season=winter&tag=${"あ".repeat(LIMITS.tag + 1)}`)).status).toBe(400);
+  });
+
+  it("表記の違うだけの同じタグは 1 つにまとまり、最初に入力された表記で出る", async () => {
+    const knit = await createItem();
+    const first = await createLook([knit], { tags: ["  Date ", "ＤＡＴＥ", "date", "ｾｯﾄｱｯﾌﾟ", "セットアップ"] });
+    expect((await look(first)).tags).toEqual(["Date", "ｾｯﾄｱｯﾌﾟ"]);
+    expect(await count("look_tags")).toBe(2);
+    // 別のコーデで別の表記を使っても、一覧では先に付けた表記の 1 つにまとまる
+    await createLook([knit], { tags: ["DATE"] });
+    expect((await getJson<TagsResponse>("/api/tags")).tags).toEqual([{ tag: "Date", count: 2 }, { tag: "ｾｯﾄｱｯﾌﾟ", count: 1 }]);
+  });
+
+  it("空のタグ・長すぎるタグ・多すぎるタグを、理由つきで拒否する", async () => {
+    const knit = await createItem();
+    const many = Array.from({ length: LIMITS.tagsPerLook + 1 }, (_, i) => `タグ${i}`);
+    const cases: [unknown, string][] = [
+      [["  "], "空のタグは付けられない"],
+      [["あ".repeat(LIMITS.tag + 1)], `${LIMITS.tag} 文字まで`],
+      [many, `${LIMITS.tagsPerLook} 個まで`],
+      ["デート", "タグは文字の配列で入れる"],
+      [[1], "タグは文字で入れる"],
+    ];
+    for (const [tags, message] of cases) {
+      const res = await json("POST", "/api/looks", { title: "コーデ", seasons: ["winter"], itemIds: [knit], tags });
+      expect(res.status, JSON.stringify(tags)).toBe(400);
+      expect(await errorOf(res)).toContain(message);
+    }
+    expect(await count("looks")).toBe(0);
+    // ちょうど上限は通る。まとめた後の数で数える（表記の違うだけのものは 1 個）
+    const id = await createLook([knit], { tags: [...many.slice(0, LIMITS.tagsPerLook), "ﾀｸﾞ0"] });
+    expect((await look(id)).tags).toHaveLength(LIMITS.tagsPerLook);
+  });
+
+  it("更新でタグを置き換えられ、省くと今のタグのまま。作成で省くとタグ無し", async () => {
+    const knit = await createItem();
+    const id = await createLook([knit]);
+    expect((await look(id)).tags).toEqual([]);
+    const body = { title: "コーデ", seasons: ["winter"], itemIds: [knit] };
+    expect((await json("PUT", `/api/looks/${id}`, { ...body, tags: ["デート", "通勤"] })).status).toBe(200);
+    expect((await look(id)).tags).toEqual(["デート", "通勤"]);
+    expect((await json("PUT", `/api/looks/${id}`, body)).status).toBe(200);
+    expect((await look(id)).tags).toEqual(["デート", "通勤"]);
+    expect((await json("PUT", `/api/looks/${id}`, { ...body, tags: ["通勤", "旅行", "でーと"] })).status).toBe(200);
+    expect((await look(id)).tags).toEqual(["通勤", "旅行", "でーと"]);
+    expect((await json("PUT", `/api/looks/${id}`, { ...body, tags: [] })).status).toBe(200);
+    expect((await look(id)).tags).toEqual([]);
+    expect(await count("look_tags")).toBe(0);
+    const tooMany = await json("PUT", `/api/looks/${id}`, { ...body, tags: Array.from({ length: LIMITS.tagsPerLook + 1 }, (_, i) => `t${i}`) });
+    expect(tooMany.status).toBe(400);
+  });
+
+  it("コーデを消すとタグも消える", async () => {
+    const knit = await createItem();
+    const id = await createLook([knit], { tags: ["デート", "通勤"] });
+    const other = await createLook([knit], { tags: ["デート"] });
+    expect(await count("look_tags")).toBe(3);
+    expect((await json("DELETE", `/api/looks/${id}`)).status).toBe(200);
+    expect(await count("look_tags")).toBe(1);
+    expect((await look(other)).tags).toEqual(["デート"]);
+    expect((await getJson<TagsResponse>("/api/tags")).tags).toEqual([{ tag: "デート", count: 1 }]);
+  });
+
+  it("アイテムの詳細の、使っているコーデにもタグが付く", async () => {
+    const knit = await createItem();
+    await createLook([knit], { tags: ["デート"] });
+    const detail = await getJson<ItemDetail>(`/api/items/${knit}`);
+    expect(detail.looks.map((l) => l.tags)).toEqual([["デート"]]);
   });
 });
 

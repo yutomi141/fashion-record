@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { CATEGORIES, CATEGORY_LABEL, type ItemSummary, LIMITS, type LookDetail, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
 import { FilePick, StatusMessage, itemPlain } from "../components/parts";
+import { TagEditor } from "../components/TagEditor";
 import { api, errorText } from "../lib/api";
 import { notifyDataChanged, showToast, useBusy, useLoad } from "../lib/hooks";
 import { resizeImage } from "../lib/resizeImage";
@@ -24,6 +25,7 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
   const [account, setAccount] = useState(editing?.sourceAccount ?? "");
   const [sourceUrl, setSourceUrl] = useState(editing?.sourceUrl ?? "");
   const [selected, setSelected] = useState<string[]>(editing?.slots.map((slot) => slot.item.id) ?? []);
+  const [tags, setTags] = useState<string[]>(editing?.tags ?? []);
   // 並び替えは開いたときの選択だけで決め、選ぶたびに行が動かないようにする
   const [initialSelected] = useState(selected);
   const [photo, setPhoto] = useState<File | null>(null);
@@ -52,6 +54,7 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
           sourceAccount: account.trim().replace(/^@/, "") || null,
           sourceUrl: url || null,
           itemIds: selected,
+          tags,
         });
         notifyDataChanged();
         showToast("コーデを直した");
@@ -66,7 +69,7 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
         return (ia ? categoryRank(ia) : 0) - (ib ? categoryRank(ib) : 0);
       });
       const image = photo ? await resizeImage(photo) : null;
-      const { id } = await api.createLook({ title: title.trim(), seasons, itemIds });
+      const { id } = await api.createLook({ title: title.trim(), seasons, itemIds, tags });
       let message = "コーデを登録した";
       if (image) {
         try {
@@ -114,6 +117,7 @@ export function LookForm({ mode, onDone, onCancel }: { mode: LookFormMode; onDon
           ))}
         </div>
       </div>
+      <TagEditor tags={tags} onChange={setTags} disabled={busy} />
       {editing ? (
         <>
           <label className="field">

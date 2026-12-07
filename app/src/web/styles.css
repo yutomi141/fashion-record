@@ -61,6 +61,12 @@ main { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px); 
 .view-switch { margin-left: auto; display: flex; background: var(--surface); border-radius: 99px; padding: 2px; flex: 0 0 auto; }
 .view-switch button { padding: 4px 12px; border-radius: 99px; color: var(--ink-2); font-size: 12px; }
 .view-switch button[aria-pressed="true"] { background: var(--ground); color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--rule); }
+/* タグの絞り込み。「すべて／揃った／あと1点」と同じ調子で、多いときは横に流す（画面全体は横に動かない） */
+.tag-filters { display: flex; gap: 16px; overflow-x: auto; padding: 6px var(--pad) 2px; font-size: 13px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.tag-filters::-webkit-scrollbar { display: none; }
+.tag-filters button { flex: 0 0 auto; white-space: nowrap; color: var(--ink-3); padding: 4px 0; }
+.tag-filters button small { font-size: 11px; margin-left: 3px; }
+.tag-filters button[aria-pressed="true"] { color: var(--ink); font-weight: 700; box-shadow: 0 1.5px 0 var(--ink); }
 
 /* ── コーデ一覧（2列・比率は全部 4:5） ── */
 .looks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; padding: 14px var(--pad) 0; }
@@ -85,6 +91,9 @@ main { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px); 
 .detail-title { font-weight: 800; font-size: 24px; line-height: 1.3; }
 .detail-src { margin-top: 6px; color: var(--ink-3); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .detail-src .season-on { color: var(--ink-2); }
+.detail-src .tag-text { color: var(--ink-2); }
+.tag-line { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+.tag-line li { overflow-wrap: anywhere; }
 .own-line { display: flex; align-items: center; gap: 12px; margin-top: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
 .own-num { font-weight: 800; font-size: 40px; line-height: 1; }
 .own-num span { color: var(--ink-3); font-size: 22px; font-weight: 700; }
@@ -150,6 +159,17 @@ nav.tabs .add { flex: 0 0 44px; height: 44px; border-radius: 50%; background: va
 .field-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px; }
 .checks label { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; background: var(--surface); border-radius: 99px; font-size: 13px; }
+/* タグの入力。付けたタグは季節の選択と同じ形で、押すと外す。候補は絞り込みと同じ文字だけの形 */
+.tag-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.tag-chips button { display: inline-flex; align-items: baseline; gap: 6px; padding: 7px 12px; background: var(--surface); border-radius: 99px; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.tag-chips button small { font-size: 11px; color: var(--ink-3); flex: 0 0 auto; }
+.tag-input { display: flex; gap: 8px; }
+.tag-input input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--photo-radius); background: var(--ground); font-size: 16px; }
+.tag-input input:disabled { background: var(--surface); }
+.tag-suggest { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 6px; }
+.tag-suggest .field-note { margin-top: 0; }
+.tag-suggest button { color: var(--ink-2); font-size: 13px; padding: 4px 0; overflow-wrap: anywhere; text-align: left; }
+.tag-chips button:disabled, .tag-suggest button:disabled { opacity: 0.55; cursor: default; }
 .item-fields { border: 0; border-top: 1px solid var(--rule); margin-top: 18px; padding-top: 12px; min-width: 0; }
 .item-fields legend { font-size: 13px; font-weight: 700; padding-right: 8px; }
 .error { color: var(--danger); font-size: 12px; margin-top: 12px; min-height: 1.6em; }

@@ -17,6 +17,7 @@ import {
 import { findSameItem, isIdentified, similarItems } from "../../shared/itemMatch";
 import { CropEditor } from "../components/CropEditor";
 import { CroppedImage } from "../components/CroppedImage";
+import { TagEditor } from "../components/TagEditor";
 import { ItemThumb, itemPlain, itemSpec } from "../components/parts";
 import type { ItemsById, KnownItem } from "../lib/draftItems";
 
@@ -145,6 +146,7 @@ export function DraftForm({
   const [account, setAccount] = useState(initial?.sourceAccount ?? "");
   const [sourceUrl, setSourceUrl] = useState(initial?.sourceUrl ?? "");
   const [crop, setCrop] = useState<Rect>(initial?.crop ?? FULL_RECT);
+  const [tags, setTags] = useState<string[]>(initial?.tags ?? []);
   const [rows, setRows] = useState<Row[]>(() => initial?.items.map(rowFromDraft) ?? [newRow(blankFields("tops")), newRow(blankFields("pants"))]);
   const [editingCrop, setEditingCrop] = useState(false);
   const [error, setError] = useState("");
@@ -187,6 +189,7 @@ export function DraftForm({
         sourceUrl: sourceUrl.trim() || null,
         crop,
         items: converted,
+        tags,
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : "登録案を保存できなかった");
@@ -239,6 +242,7 @@ export function DraftForm({
           ))}
         </div>
       </div>
+      <TagEditor tags={tags} onChange={setTags} disabled={sending} />
       <label className="field">
         <span>インスタのアカウント名</span>
         <input type="text" value={account} maxLength={LIMITS.account} autoCapitalize="none" onChange={(e) => setAccount(e.target.value)} />

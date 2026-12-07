@@ -9,6 +9,7 @@ import {
   imageUrl,
 } from "../../shared/domain";
 import { AppError, notFound } from "../errors";
+import { readDraftPayload } from "../queries/inboxQueries";
 import type { ParsedDraftPayload } from "../validation";
 import { ImageStore } from "./imageStore";
 
@@ -62,7 +63,7 @@ function toDraft(row: DraftRow): Draft {
     id: row.id,
     status: row.status,
     editedByOwner: row.edited_by_owner === 1,
-    payload: JSON.parse(row.payload) as DraftPayload,
+    payload: readDraftPayload(row.payload),
     lookId: row.look_id,
   };
 }

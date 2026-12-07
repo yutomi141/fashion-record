@@ -3,6 +3,7 @@ import { AppError, notFound } from "../errors";
 import { isForeignKeyError } from "../http";
 import type { ParsedLookUpdate, ParsedNewLook } from "../validation";
 import { ImageStore } from "./imageStore";
+import { insertTagStatements, replaceTagStatements } from "./lookTags";
 
 const MISSING_ITEMS = "選んだアイテムの中に、見つからないものがある。選び直してから保存する";
 
@@ -17,13 +18,14 @@ export class LookService {
     this.store = new ImageStore(images);
   }
 
-  // 「自分で組む」コーデを作る。写真と出どころは持たない
+  // 「自分で組む」コーデを作る。写真と出どころは持たない。タグを省いたらタグ無しで作る
   async create(input: ParsedNewLook): Promise<{ id: string }> {
     await this.assertItemsExist(input.itemIds);
     const id = crypto.randomUUID();
     const statements = [
       this.db.prepare("INSERT INTO looks (id, title) VALUES (?1, ?2)").bind(id, input.title),
       ...this.seasonStatements(id, input.seasons),
+      ...insertTagStatements(this.db, id, input.tags ?? []),
       ...input.itemIds.map((itemId, position) =>
         this.db
           .prepare("INSERT INTO slots (id, look_id, item_id, position) VALUES (?1, ?2, ?3, ?4)")
@@ -34,7 +36,7 @@ export class LookService {
     return { id };
   }
 
-  // 名前・季節・出どころ・枠の並びを置き換える。
+  // 名前・季節・出どころ・枠の並び・タグを置き換える。タグを省いたら今のタグのまま。
   // 枠はアイテムで対応づけ、残るアイテムの枠はそのまま使う（代用を保つ）。外したアイテムの枠は消し、足したアイテムの枠を作る
   async update(id: string, input: ParsedLookUpdate): Promise<void> {
     await this.assertLookExists(id);
@@ -46,6 +48,7 @@ export class LookService {
         .bind(id, input.title, input.sourceAccount, input.sourceUrl),
       this.db.prepare("DELETE FROM look_seasons WHERE look_id = ?1").bind(id),
       ...this.seasonStatements(id, input.seasons),
+      ...(input.tags === undefined ? [] : replaceTagStatements(this.db, id, input.tags)),
       this.db
         .prepare("DELETE FROM slots WHERE look_id = ?1 AND item_id NOT IN (SELECT value FROM json_each(?2))")
         .bind(id, itemIdsJson),
@@ -64,7 +67,7 @@ export class LookService {
     await this.runBatch(statements);
   }
 
-  // コーデと、その枠・季節・着た写真の行を消す。アイテムは消さない。
+  // コーデと、その枠・季節・タグ・着た写真の行を消す。アイテムは消さない。
   // 登録案から作ったコーデは、元の登録案を「破棄」にする（「この内容で登録」が再び出ないように）。
   // 未整理の状態は、残りの登録案から決め直す。どれも同じ batch で行う。
   // 行を消せたら、着た写真と、コーデが持ち主の写真（looks/）を消す。未整理のスクショ（inbox/）は未整理の行が持ち主なので消さない
@@ -96,6 +99,7 @@ export class LookService {
       this.db.prepare("DELETE FROM worn_photos WHERE look_id = ?1").bind(id),
       this.db.prepare("DELETE FROM slots WHERE look_id = ?1").bind(id),
       this.db.prepare("DELETE FROM look_seasons WHERE look_id = ?1").bind(id),
+      this.db.prepare("DELETE FROM look_tags WHERE look_id = ?1").bind(id),
       this.db.prepare("DELETE FROM looks WHERE id = ?1").bind(id),
     ]);
     await this.store.removeOwned(IMAGE_PREFIX.worn, wornKeys);

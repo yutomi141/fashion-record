@@ -4,6 +4,7 @@ import { AppError, notFound } from "../errors";
 import { isForeignKeyError } from "../http";
 import { type ParsedDraftPayload, type ParsedNewItem, draftPayloadSchema, firstIssue } from "../validation";
 import { type InboxService, REFRESH_INBOX_SQL } from "./inboxService";
+import { insertTagStatements } from "./lookTags";
 
 type CandidateRow = MatchTarget & { image_key: string | null };
 
@@ -144,6 +145,8 @@ export class ConfirmDraft {
     for (const season of payload.seasons) {
       statements.push(this.db.prepare("INSERT INTO look_seasons (look_id, season) VALUES (?1, ?2)").bind(lookId, season));
     }
+    // 登録案のタグを引き継ぐ（タグを持つ前の登録案は、検証で空の配列になる）
+    statements.push(...insertTagStatements(this.db, lookId, payload.tags));
     resolved.forEach((entry, position) => {
       statements.push(
         this.db

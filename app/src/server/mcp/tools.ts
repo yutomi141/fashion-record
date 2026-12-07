@@ -17,7 +17,7 @@ import { LookQueries } from "../queries/lookQueries";
 import { InboxService } from "../services/inboxService";
 import { type Fetcher, ProductImageImporter } from "../services/productImageImporter";
 import { buildSharedImageUrl, usableSecret } from "../services/sharedImageUrl";
-import { draftPayloadSchema, parseWith } from "../validation";
+import { draftPayloadSchema, parseTagQuery, parseWith } from "../validation";
 
 // AI に公開するツール（要件定義書 4.7 の 6 つ）。
 // 削除・所有の変更・登録案の確定は公開しない。
@@ -55,6 +55,9 @@ const ITEM_SEARCH_DEFAULT = 20;
 const ITEM_SEARCH_MAX = 50;
 const LOOK_SEARCH_DEFAULT = 10;
 const LOOK_SEARCH_MAX = 30;
+
+// タグの説明（save_drafts と search_looks で共通）
+const TAG_NOTE = "タグは、本人がコーデを分類する自由な言葉（写真アプリのアルバム分けのようなもの。例: セットアップ、デート）。";
 // image content として添える画像の大きさの上限（これを超えると URL だけを返す）
 export const INLINE_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -228,7 +231,9 @@ const saveDrafts = defineTool({
     "同じ未整理に保存し直すと、AI が前に保存した未確定の登録案を置き換える（増えない）。同じ内容で 2 回呼んでも結果は変わらない。" +
     "更新番号（version）が古い場合、本人が修正した登録案がある場合、登録済みのコーデがある場合は拒否する。" +
     "登録案の確定は本人がアプリで行う（このツールでは確定しない）。" +
-    "新しいアイテムのブランド・商品名・色がすべて登録済みのアイテムと一致すると、確定のときに既存のアイテムが使われる。",
+    "新しいアイテムのブランド・商品名・色がすべて登録済みのアイテムと一致すると、確定のときに既存のアイテムが使われる。" +
+    `各コーデに任意で tags を付けられ、確定したコーデに引き継がれる。${TAG_NOTE}` +
+    `1 つ ${LIMITS.tag} 文字まで、1 コーデに ${LIMITS.tagsPerLook} 個まで。全角半角・大文字小文字の違いだけのタグは 1 つにまとめる。`,
   schema: z.strictObject(
     {
       inboxId: idArg("inboxId").describe("未整理の ID"),
@@ -322,9 +327,10 @@ const searchItems = defineTool({
 const searchLooks = defineTool({
   name: "search_looks",
   description:
-    "コーデを、季節・揃い具合・名前の一部で探す（例:「冬であと 1 点のコーデは？」）。条件はすべて任意。" +
+    "コーデを、季節・揃い具合・名前の一部・タグで探す（例:「冬であと 1 点のコーデは？」）。条件はすべて任意。" +
     "揃い具合は all（すべて）・complete（揃った: すべての枠が所有か代用）・oneLeft（あと 1 点）。" +
-    "各コーデの枠ごとに、お手本のアイテム（所有かどうか）と代用のアイテムを返す。" +
+    `${TAG_NOTE}tag は 1 つだけ指定でき、全角半角・大文字小文字の違いは区別しない。` +
+    "各コーデのタグと、枠ごとのお手本のアイテム（所有かどうか）と代用のアイテムを返す。" +
     `新しい順に、既定で ${LOOK_SEARCH_DEFAULT} 件、最大 ${LOOK_SEARCH_MAX} 件まで返す。`,
   schema: z.strictObject(
     {
@@ -335,15 +341,21 @@ const searchLooks = defineTool({
         .transform((v) => v ?? "all")
         .describe("揃い具合（既定は all）"),
       title: optionalQuery(LIMITS.title, "title").describe("コーデの名前の一部"),
+      tag: optionalQuery(LIMITS.tag, "tag").describe("タグ（完全一致。例: セットアップ）"),
       limit: limitArg(LOOK_SEARCH_DEFAULT, LOOK_SEARCH_MAX).describe(`返す件数の上限（既定 ${LOOK_SEARCH_DEFAULT}、最大 ${LOOK_SEARCH_MAX}）`),
     },
     { error: unknownKeys },
   ),
   readOnly: true,
-  run: async ({ season, filter, title, limit }, { env }) => {
-    const { total, looks } = await new LookQueries(env.DB).search({ season: season ?? null, filter, title, limit });
+  run: async ({ season, filter, title, tag, limit }, { env }) => {
+    const { total, looks } = await new LookQueries(env.DB).search({ season: season ?? null, filter, title, tag: parseTagQuery(tag ?? undefined), limit });
     const truncated = total > looks.length;
-    const conditions = [season ? SEASON_LABEL[season] : null, filter === "all" ? null : LOOK_FILTER_LABEL[filter], title ? `名前に「${title}」` : null].filter(Boolean);
+    const conditions = [
+      season ? SEASON_LABEL[season] : null,
+      filter === "all" ? null : LOOK_FILTER_LABEL[filter],
+      title ? `名前に「${title}」` : null,
+      tag ? `タグ「${tag}」` : null,
+    ].filter(Boolean);
     return {
       summary: `${conditions.length ? `${conditions.join("・")}の` : ""}コーデは ${total} 件。${truncated ? `上限の ${looks.length} 件だけを返した。` : ""}`,
       total,
@@ -352,6 +364,7 @@ const searchLooks = defineTool({
         id: look.id,
         title: look.title,
         seasons: look.seasons,
+        tags: look.tags,
         sourceAccount: look.sourceAccount,
         sourceUrl: look.sourceUrl,
         totalSlots: look.total,

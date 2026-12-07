@@ -56,8 +56,8 @@ export class ItemQueries {
 
   // 詳細。アイテム・枠での使われ方・使っているコーデの一覧を、1 回の batch で取る
   async detail(id: string): Promise<ItemDetail | null> {
-    const [usingLooks, usingPieces] = new LookQueries(this.db).usingItemStatements(id);
-    const [itemResult, usageResult, lookResult, pieceResult] = await this.db.batch([
+    const [usingLooks, usingPieces, usingTags] = new LookQueries(this.db).usingItemStatements(id);
+    const [itemResult, usageResult, lookResult, pieceResult, tagResult] = await this.db.batch([
       this.db.prepare(`${ITEM_SELECT} WHERE id = ?1`).bind(id),
       this.db
         .prepare(
@@ -69,13 +69,14 @@ export class ItemQueries {
         .bind(id),
       usingLooks,
       usingPieces,
+      usingTags,
     ]);
     const row = (itemResult?.results as ItemRow[] | undefined)?.[0];
     if (!row) return null;
     const usage = (usageResult?.results as { model_slots: number; substitute_slots: number }[] | undefined)?.[0];
     return {
       ...toItem(row),
-      looks: LookQueries.usingItemResults(lookResult, pieceResult),
+      looks: LookQueries.usingItemResults(lookResult, pieceResult, tagResult),
       modelSlotCount: usage?.model_slots ?? 0,
       substituteSlotCount: usage?.substitute_slots ?? 0,
     };

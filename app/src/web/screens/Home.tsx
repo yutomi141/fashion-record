@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { LOOK_FILTERS, LOOK_FILTER_LABEL, type LookFilter, type LookSummary, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
+import { tagKey } from "../../shared/tags";
 import { LookCover, Meter, StatusMessage } from "../components/parts";
 import { api } from "../lib/api";
 import { useDataVersion, useLoad } from "../lib/hooks";
@@ -50,11 +51,17 @@ function LookCard({ look, view }: { look: LookSummary; view: CoverView }) {
 export function Home() {
   const [season, setSeason] = useState<Season>(currentSeason);
   const [filter, setFilter] = useState<LookFilter>("all");
+  // タグの絞り込み。同じタグをもう一度押すと解除する
+  const [tag, setTag] = useState<string | null>(null);
   const [view, setView] = useState<CoverView>(loadView);
   const version = useDataVersion();
   // 絞り込みはサーバーで行う
-  const { data, error, loading, reload } = useLoad(() => api.looks(season, filter), `${season}:${filter}:${version}`);
+  const { data, error, loading, reload } = useLoad(() => api.looks(season, filter, tag), `${season}:${filter}:${tag ?? ""}:${version}`);
   const looks = data?.looks ?? [];
+  const tagSelected = (label: string) => tag !== null && tagKey(tag) === tagKey(label);
+  // 選んでいるタグが一覧から消えた場合（コーデを直してタグを外したときなど）も、解除できるよう末尾に残す
+  const listed = data?.tags ?? [];
+  const seasonTags = tag !== null && data && !listed.some((entry) => tagSelected(entry.tag)) ? [...listed, { tag, count: 0 }] : listed;
 
   return (
     <>
@@ -75,6 +82,7 @@ export function Home() {
             onClick={() => {
               setSeason(s);
               setFilter("all");
+              setTag(null);
             }}
           >
             {SEASON_LABEL[s]}
@@ -106,6 +114,21 @@ export function Home() {
           ))}
         </div>
       </div>
+      {seasonTags.length > 0 ? (
+        <div className="tag-filters" role="group" aria-label="タグで絞り込む">
+          {seasonTags.map((entry) => (
+            <button
+              key={tagKey(entry.tag)}
+              type="button"
+              aria-pressed={tagSelected(entry.tag)}
+              onClick={() => setTag(tagSelected(entry.tag) ? null : entry.tag)}
+            >
+              {entry.tag}
+              <small>{entry.count}</small>
+            </button>
+          ))}
+        </div>
+      ) : null}
       <StatusMessage loading={loading && !data} error={error} onRetry={reload} />
       {data && looks.length > 0 ? (
         <section className={`looks ${loading ? "refreshing" : ""}`}>

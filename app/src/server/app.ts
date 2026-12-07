@@ -7,6 +7,7 @@ import { AUTHORIZE_PATH, MCP_PATH, authorizeRoutes, publicOrigin } from "./oauth
 import { itemRoutes } from "./routes/items";
 import { lookRoutes } from "./routes/looks";
 import { slotRoutes } from "./routes/slots";
+import { tagRoutes } from "./routes/tags";
 import { ApiKeyService } from "./services/apiKeyService";
 import { ConfirmDraft } from "./services/confirmDraft";
 import { InboxService } from "./services/inboxService";
@@ -109,6 +110,7 @@ app.post("/api/drafts/:id/confirm", async (c) => {
 app.route("/api/looks", lookRoutes);
 app.route("/api/items", itemRoutes);
 app.route("/api/slots", slotRoutes);
+app.route("/api/tags", tagRoutes);
 
 // ── 画像 ──
 app.get("/img/:kind/:id", async (c) => {

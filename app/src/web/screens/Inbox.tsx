@@ -129,6 +129,7 @@ function DraftView({
       <div className="detail-src">
         {payload.sourceAccount ? <span>@{payload.sourceAccount}</span> : null}
         <span className="season-on">{payload.seasons.map((s) => SEASON_LABEL[s]).join("・")}</span>
+        {(payload.tags ?? []).length > 0 ? <span className="tag-text">{(payload.tags ?? []).join("・")}</span> : null}
         <span>{draft.editedByOwner ? "自分で作成・修正" : "AI が作成"}</span>
       </div>
       {payload.items.map((item, index) => (

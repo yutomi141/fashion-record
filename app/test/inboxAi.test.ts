@@ -615,6 +615,71 @@ describe("search_items と search_looks", () => {
   });
 });
 
+describe("タグ（登録案とツール）", () => {
+  it("登録案のタグが、確定したコーデに引き継がれる", async () => {
+    const lookId = await confirmFirstDraft(await uploadInbox(), look({ tags: ["セットアップ", " ｾｯﾄｱｯﾌﾟ", "デート "] }));
+    const detail = (await (await json("GET", `/api/looks/${lookId}`)).json()) as LookDetail;
+    expect(detail.tags).toEqual(["セットアップ", "デート"]);
+  });
+
+  it("タグの無い古い登録案も読め、そのまま確定できる（タグ無し）", async () => {
+    const inboxId = await uploadInbox();
+    const draftId = await idOf(await json("POST", `/api/inbox/${inboxId}/drafts`, look()));
+    // タグを持つ前の形で保存してある登録案にする
+    const { tags: _tags, ...legacy } = JSON.parse(
+      (await env.DB.prepare("SELECT payload FROM drafts WHERE id = ?1").bind(draftId).first<{ payload: string }>())?.payload ?? "{}",
+    ) as DraftPayload;
+    await env.DB.prepare("UPDATE drafts SET payload = ?2 WHERE id = ?1").bind(draftId, JSON.stringify(legacy)).run();
+    expect((await inboxEntry(inboxId))?.drafts[0]?.payload.tags).toEqual([]);
+    const res = await json("POST", `/api/drafts/${draftId}/confirm`);
+    expect(res.status).toBe(200);
+    const { lookId } = (await res.json()) as { lookId: string };
+    expect(((await (await json("GET", `/api/looks/${lookId}`)).json()) as LookDetail).tags).toEqual([]);
+  });
+
+  it("save_drafts でタグを受け取り、確定したコーデに引き継がれる。上限を超えるタグは理由つきで拒否する", async () => {
+    const key = await apiKey();
+    const inboxId = await uploadInbox();
+    const tooMany = await tool(key, "save_drafts", { inboxId, version: 0, looks: [look({ tags: Array.from({ length: 11 }, (_, i) => `t${i}`) })] });
+    expect(tooMany.isError).toBe(true);
+    expect(textOf(tooMany)).toContain("10 個まで");
+    const tooLong = await tool(key, "save_drafts", { inboxId, version: 0, looks: [look({ tags: ["あ".repeat(21)] })] });
+    expect(tooLong.isError).toBe(true);
+    expect(textOf(tooLong)).toContain("20 文字まで");
+
+    const saved = dataOf<{ draftIds: string[] }>(await tool(key, "save_drafts", { inboxId, version: 0, looks: [look({ tags: ["デート", "でーと", "DATE", "date"] })] }));
+    expect((await inboxEntry(inboxId))?.drafts[0]?.payload.tags).toEqual(["デート", "でーと", "DATE"]);
+    const res = await json("POST", `/api/drafts/${saved.draftIds[0]}/confirm`);
+    const { lookId } = (await res.json()) as { lookId: string };
+    expect(((await (await json("GET", `/api/looks/${lookId}`)).json()) as LookDetail).tags).toEqual(["デート", "でーと", "DATE"]);
+  });
+
+  it("search_looks は各コーデのタグを返し、タグで絞り込める", async () => {
+    const key = await apiKey();
+    await confirmFirstDraft(await uploadInbox(), look({ title: "セットアップの日", tags: ["セットアップ", "デート"] }));
+    await confirmFirstDraft(await uploadInbox(), look({ title: "普段", tags: ["通勤"] }));
+    await confirmFirstDraft(await uploadInbox(), look({ title: "夏のセットアップ", seasons: ["summer"], tags: ["セットアップ"] }));
+
+    type Found = { total: number; summary: string; looks: { title: string; tags: string[] }[] };
+    const all = dataOf<Found>(await tool(key, "search_looks", {}));
+    expect(all.looks.find((l) => l.title === "セットアップの日")?.tags).toEqual(["セットアップ", "デート"]);
+    const setup = dataOf<Found>(await tool(key, "search_looks", { tag: "ｾｯﾄｱｯﾌﾟ" }));
+    expect(setup.total).toBe(2);
+    expect(setup.summary).toContain("タグ「ｾｯﾄｱｯﾌﾟ」");
+    const winterSetup = dataOf<Found>(await tool(key, "search_looks", { tag: "セットアップ", season: "winter" }));
+    expect(winterSetup.looks.map((l) => l.title)).toEqual(["セットアップの日"]);
+    expect(dataOf<Found>(await tool(key, "search_looks", { tag: "無いタグ" })).total).toBe(0);
+  });
+
+  it("ツールの説明に、タグが何かを書いてある", async () => {
+    const save = TOOLS.find((t) => t.name === "save_drafts");
+    const search = TOOLS.find((t) => t.name === "search_looks");
+    for (const t of [save, search]) expect(t?.description).toContain("アルバム分け");
+    expect(JSON.stringify(save?.inputSchema)).toContain("tags");
+    expect(Object.keys(search?.inputSchema.properties ?? {})).toContain("tag");
+  });
+});
+
 describe("画面用の API", () => {
   it("一覧のアイテムの API で、登録案の中の登録済みアイテムの名前を引ける", async () => {
     const itemId = await idOf(await json("POST", "/api/items", { category: "shoes", brand: "New Balance", name: "1906R", color: "シルバー" }));
