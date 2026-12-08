@@ -17,6 +17,7 @@ import {
 } from "../../shared/domain";
 import { findSameItem, isIdentified, similarItems } from "../../shared/itemMatch";
 import { CoverImage } from "../components/CroppedImage";
+import { ZoomButton } from "../components/PhotoViewer";
 import { Sheet } from "../components/Sheet";
 import { ItemThumb, StatusMessage, itemPlain, itemSpec } from "../components/parts";
 import { api, errorText } from "../lib/api";
@@ -344,16 +345,20 @@ function LookDraftView({ draft, entry, items, acting, failure, onEdit, onDiscard
       {entry.imageUrl ? (
         <div className="before-after">
           <figure>
-            <img src={entry.imageUrl} alt="元のスクショ" loading="lazy" />
+            <ZoomButton src={entry.imageUrl} alt="元のスクショ">
+              <img src={entry.imageUrl} alt="元のスクショ" loading="lazy" />
+            </ZoomButton>
             <figcaption>元のスクショ</figcaption>
           </figure>
           <div className="arrow" aria-hidden="true">
             →
           </div>
           <figure>
-            <div className="look-photo">
-              <CoverImage src={entry.imageUrl} crop={payload.crop} alt="切り抜き後" />
-            </div>
+            <ZoomButton src={entry.imageUrl} crop={payload.crop} alt="切り抜き後">
+              <div className="look-photo">
+                <CoverImage src={entry.imageUrl} crop={payload.crop} alt="切り抜き後" />
+              </div>
+            </ZoomButton>
             <figcaption>切り抜き後</figcaption>
           </figure>
         </div>
@@ -452,8 +457,20 @@ function confirmedMessage(draft: Draft, result: ConfirmDraftResponse): string {
 function ShotColumn({ entry }: { entry: InboxEntry }) {
   return (
     <div className="shot-column">
-      {entry.imageUrl ? <img src={entry.imageUrl} alt="元のスクショ" loading="lazy" /> : <div className="no-image">画像なし</div>}
-      {entry.infoShots.map((shot) => (shot.imageUrl ? <img key={shot.id} src={shot.imageUrl} alt="同じ投稿のもう 1 枚" loading="lazy" /> : null))}
+      {entry.imageUrl ? (
+        <ZoomButton src={entry.imageUrl} alt="元のスクショ">
+          <img src={entry.imageUrl} alt="元のスクショ" loading="lazy" />
+        </ZoomButton>
+      ) : (
+        <div className="no-image">画像なし</div>
+      )}
+      {entry.infoShots.map((shot) =>
+        shot.imageUrl ? (
+          <ZoomButton key={shot.id} src={shot.imageUrl} alt="同じ投稿のもう 1 枚">
+            <img src={shot.imageUrl} alt="同じ投稿のもう 1 枚" loading="lazy" />
+          </ZoomButton>
+        ) : null,
+      )}
     </div>
   );
 }
@@ -745,7 +762,13 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
             ) : null}
             {entry.status === "waiting" ? (
               <div className="waiting">
-                {entry.imageUrl ? <img src={entry.imageUrl} alt="アップロードしたスクショ" loading="lazy" /> : <div className="no-image">画像なし</div>}
+                {entry.imageUrl ? (
+                  <ZoomButton src={entry.imageUrl} alt="アップロードしたスクショ">
+                    <img src={entry.imageUrl} alt="アップロードしたスクショ" loading="lazy" />
+                  </ZoomButton>
+                ) : (
+                  <div className="no-image">画像なし</div>
+                )}
                 <p className="lead">登録案はまだ無い。AI に頼むか、手で作る。</p>
               </div>
             ) : null}
@@ -764,7 +787,13 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
             ))}
             {entry.infoShots.map((shot) => (
               <div className="info-shot" key={shot.id}>
-                {shot.imageUrl ? <img src={shot.imageUrl} alt="同じ投稿のもう 1 枚" loading="lazy" /> : <div className="no-image">画像なし</div>}
+                {shot.imageUrl ? (
+                  <ZoomButton src={shot.imageUrl} alt="同じ投稿のもう 1 枚">
+                    <img src={shot.imageUrl} alt="同じ投稿のもう 1 枚" loading="lazy" />
+                  </ZoomButton>
+                ) : (
+                  <div className="no-image">画像なし</div>
+                )}
                 <div>
                   <p className="info-shot-text">同じ投稿のもう 1 枚。アカウント名はここから読む。</p>
                   <button type="button" className="link quiet" onClick={() => separateShot(shot.id)} disabled={busy}>

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Rect } from "../../shared/domain";
 import { CroppedImage } from "./CroppedImage";
@@ -29,5 +29,27 @@ export function PhotoViewer({ src, crop, alt, onClose }: { src: string; crop: Re
       <span className="photo-viewer-note">押すと閉じる</span>
     </button>,
     document.body,
+  );
+}
+
+// 押すと PhotoViewer で大きく出す入口。中身（小さな画像）は children で渡す。
+// 押したのがシートやカードの中でも、ほかの操作に伝えない
+export function ZoomButton({ src, crop = null, alt, className = "", children }: { src: string; crop?: Rect | null; alt: string; className?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className={`zoom-button ${className}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen(true);
+        }}
+        aria-label={`${alt}を大きく見る`}
+      >
+        {children}
+      </button>
+      {open ? <PhotoViewer src={src} crop={crop} alt={alt} onClose={() => setOpen(false)} /> : null}
+    </>
   );
 }

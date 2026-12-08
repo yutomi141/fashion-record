@@ -214,7 +214,7 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 .inbox-state { font-size: 12px; color: var(--ink-3); }
 .inbox-state.ready { color: var(--indigo); font-weight: 700; }
 .waiting { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 14px; margin-top: 8px; align-items: start; }
-.waiting > img, .waiting > .no-image { border-radius: var(--photo-radius); width: 96px; height: auto; aspect-ratio: 9 / 16; object-fit: cover; background: var(--surface); }
+.waiting > .zoom-button img, .waiting > .no-image { border-radius: var(--photo-radius); width: 96px; height: auto; aspect-ratio: 9 / 16; object-fit: cover; background: var(--surface); }
 .proposal { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
 .proposal-title { font-weight: 700; font-size: 16px; line-height: 1.4; }
 .actions { display: flex; gap: 8px; margin-top: 12px; }
@@ -294,6 +294,10 @@ nav.tabs .add { flex: 0 0 46px; width: 46px; height: 46px; padding: 0; border-ra
 .sheet-top { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 4px; }
 .sheet-top .thumb { width: 96px; height: 116px; }
 /* 押すと写真を大きく出すサムネイル */
+/* 押すと写真を大きく出す入口（PhotoViewer.tsx の ZoomButton）。中の画像を押すと少し縮む */
+.zoom-button { display: block; width: 100%; padding: 0; border-radius: var(--photo-radius); cursor: zoom-in; text-align: left; }
+.zoom-button img, .zoom-button .look-photo { transition: transform 0.15s; }
+.zoom-button:active img, .zoom-button:active .look-photo { transform: scale(0.97); }
 .thumb-zoom { display: block; padding: 0; border-radius: var(--photo-radius); cursor: zoom-in; }
 .thumb-zoom:active .thumb { transform: scale(0.97); }
 .thumb-zoom .thumb { transition: transform 0.15s; }
@@ -532,7 +536,7 @@ img.cropped.contain { object-fit: contain; }
 .waiting > .lead { align-self: center; }
 .before-after { display: grid; grid-template-columns: minmax(0, 5fr) 14px minmax(0, 7fr); align-items: center; gap: 6px; margin: 8px 0 12px; max-width: 250px; }
 .before-after figure { min-width: 0; }
-.before-after figure > img { width: 100%; height: auto; border-radius: var(--photo-radius); background: var(--surface); }
+.before-after figure img { display: block; width: 100%; height: auto; border-radius: var(--photo-radius); background: var(--surface); }
 .before-after figcaption { font-size: 11px; color: var(--ink-3); padding-top: 4px; }
 .before-after .arrow { color: var(--ink-3); text-align: center; }
 .proposal { margin-top: 14px; }
@@ -682,7 +686,7 @@ img.cropped.contain { object-fit: contain; }
   .inbox-item > * { grid-column: 2; }
   .inbox-item > .inbox-shot { display: block; grid-column: 1; grid-row: 1 / span 30; position: sticky; top: calc(var(--top-nav-h) + 20px); }
   .waiting { grid-template-columns: minmax(0, 1fr); }
-  .waiting > img, .waiting > .no-image, .info-shot > img, .info-shot > .no-image { display: none; }
+  .waiting > .zoom-button, .waiting > .no-image, .info-shot > .zoom-button, .info-shot > .no-image { display: none; }
   .shot-column { display: grid; gap: 10px; }
   .shot-column img { width: 100%; height: auto; border-radius: var(--photo-radius); background: var(--surface); }
   /* 元の画像は縦長のスクショが多いので、画面の高さに収めて全体を見せる */
