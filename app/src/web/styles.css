@@ -101,6 +101,10 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 .season-big { display: flex; align-items: flex-end; gap: 10px; }
 .season-big .kanji { font-weight: 800; font-size: 64px; line-height: 1.05; }
 .season-big .count { padding-bottom: 12px; color: var(--ink-2); font-size: 13px; }
+/* 四季すべてへの入口。設定と同じ白い下地の小さな札にして、絵の上でも読めるようにする */
+.season-big .all-seasons { margin: 0 0 9px 2px; padding: 5px 12px; border-radius: 99px; background: rgba(255, 255, 255, 0.62); color: var(--ink-2); font-size: 12px; font-weight: 700; white-space: nowrap; transition: transform 0.2s var(--ease-out), background-color 0.2s; }
+.season-big .all-seasons:active { transform: scale(0.95); }
+@media (hover: hover) and (pointer: fine) { .season-big .all-seasons:hover { background: rgba(255, 255, 255, 0.85); } }
 /* 季節の切り替え（ガラスの部品 GlassTabs）。選択がレンズとして移る。横幅いっぱいに 4 等分する */
 .season-tabs { display: flex; margin: 12px var(--pad) 0; }
 .season-tabs [role="radio"] { flex: 1; font-size: 15px; font-weight: 700; }

@@ -276,6 +276,12 @@ export function Home() {
         <div className="season-big">
           <span className="kanji">{SEASON_VIEW_LABEL[season]}</span>
           <span className="count">{data ? `${seasonCount(season)}コーデ` : ""}</span>
+          {/* 季節をまたいだ一覧への入口。季節の切り替えとは別の軸なので、切り替えには混ぜず、見出しの件数の横に控えめに置く */}
+          {season === "all" ? null : (
+            <button type="button" className="all-seasons" onClick={() => changeSeason("all")}>
+              四季すべて ›
+            </button>
+          )}
         </div>
       </header>
       {/* 選んでいる季節をもう一度押しても、絞り込みを最初の状態に戻す（切り替えの部品は同じ値では知らせないため、押したことを外で拾う） */}
@@ -293,13 +299,14 @@ export function Home() {
         size="lg"
         className="season-tabs"
         highlightClassName="bg-[var(--ground)] shadow-sm"
-        value={season}
+        // 四季すべてを見ているあいだは、どの季節も選ばない（押すとその季節に戻る）
+        value={season === "all" ? null : season}
         onValueChange={changeSeason}
-        options={SEASON_VIEWS.map((s) => ({
+        options={SEASONS.map((s) => ({
           value: s,
           label: (
             <>
-              {SEASON_VIEW_LABEL[s]}
+              {SEASON_LABEL[s]}
               <small>{data ? seasonCount(s) : ""}</small>
             </>
           ),
