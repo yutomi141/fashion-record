@@ -1,9 +1,9 @@
 import { Hono } from "hono";
-import type { OkResponse, RemoveSlotResponse, SlotRemovalPreview } from "../../shared/domain";
+import type { OkResponse, RemoveSlotResponse, ReplaceSlotItemResponse, SlotRemovalPreview } from "../../shared/domain";
 import { readJson } from "../http";
 import { SlotService } from "../services/slotService";
 import { SubstituteService } from "../services/substituteService";
-import { parseWith, substituteSchema } from "../validation";
+import { parseWith, replaceSlotItemSchema, substituteSchema } from "../validation";
 
 // 枠の API（/api/slots）
 export const slotRoutes = new Hono<{ Bindings: Env }>();
@@ -41,4 +41,11 @@ slotRoutes.get("/:id/removal", async (c) => {
 slotRoutes.delete("/:id", async (c) => {
   const { itemDeleted } = await new SlotService(c.env.DB, c.env.IMAGES).remove(c.req.param("id"));
   return c.json({ ok: true, itemDeleted } satisfies RemoveSlotResponse);
+});
+
+// 枠のお手本を、ほかの登録済みのアイテムに入れ替える。前のお手本が、所有しておらずほかで使われていなければ削除する
+slotRoutes.put("/:id/item", async (c) => {
+  const { itemId } = parseWith(replaceSlotItemSchema, await readJson(c.req.raw));
+  const { itemDeleted } = await new SlotService(c.env.DB, c.env.IMAGES).replace(c.req.param("id"), itemId);
+  return c.json({ ok: true, itemDeleted } satisfies ReplaceSlotItemResponse);
 });

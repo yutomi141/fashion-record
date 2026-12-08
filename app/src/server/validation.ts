@@ -306,6 +306,8 @@ export const mergeItemSchema = z.object({
 // コーデに足すアイテム
 export const lookItemSchema = z.object({ itemId: z.string({ error: "足すアイテムを選ぶ" }).min(1, "足すアイテムを選ぶ").max(64, "足すアイテムを選ぶ") });
 
+// 枠のお手本を入れ替えるアイテム
+export const replaceSlotItemSchema = z.object({ itemId: z.string({ error: "入れ替えるアイテムを選ぶ" }).min(1, "入れ替えるアイテムを選ぶ").max(64, "入れ替えるアイテムを選ぶ") });
 export const substituteSchema = z.object({ itemId: z.string({ error: "代用にするアイテムを選ぶ" }).min(1, "代用にするアイテムを選ぶ").max(64, "代用にするアイテムを選ぶ") });
 
 // 着た写真の日付（任意）。YYYY-MM-DD の実在する日付だけを受け付ける

@@ -299,6 +299,8 @@ export type MergeItemResponse = { ok: true; itemId: string; movedSlots: number; 
 export type SlotRemovalPreview = { deletesItem: boolean; lastSlot: boolean };
 // 枠を外した結果。itemDeleted は、お手本のアイテムも一緒に削除したか
 export type RemoveSlotResponse = { ok: true; itemDeleted: boolean };
+// 枠のお手本の入れ替え。itemDeleted は、前のお手本を削除したか
+export type ReplaceSlotItemResponse = { ok: true; itemDeleted: boolean };
 
 // コーデの検索（季節をまたぐ）の結果。新しい順
 export type LookSearchResponse = { looks: LookSummary[] };

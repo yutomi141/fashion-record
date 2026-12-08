@@ -34,13 +34,15 @@ type SheetState =
   | { kind: "sub"; slot: Slot; notice?: string }
   | { kind: "addOwned"; slot: Slot }
   | { kind: "add"; notice?: string }
+  | { kind: "replace"; slot: Slot }
   | { kind: "addNew" }
   | { kind: "edit" }
   | { kind: "compose" }
   | { kind: "wears" }
   | { kind: "crop" };
 
-// 枠 1 つ分の行。所有の切り替え・代用を選ぶシートを開く・代用の解除・コーデから外す。
+// 枠 1 つ分の行。所有の切り替え・代用を選ぶシートを開く・代用の解除・お手本の入れ替え・コーデから外す。
+// 入れ替えは、代用も手持ちも無い枠にだけ出す（代用のある枠は「選び直す」と並んで行がごちゃつくため）。
 // 代用があるときは、実際に着る代用のアイテムを主役にし、お手本は小さな注記に下げる。
 // 「手持ちのどれか」のときは、お手本の写真を薄く出し、手持ちで合わせることを主に書く
 function SlotRow({
@@ -52,6 +54,7 @@ function SlotRow({
   onUseSuggestion,
   onDismissSuggestion,
   onOpenItem,
+  onReplace,
   onRemove,
 }: {
   slot: Slot;
@@ -62,6 +65,7 @@ function SlotRow({
   onUseSuggestion: () => void;
   onDismissSuggestion: () => void;
   onOpenItem: (itemId: string) => void;
+  onReplace: () => void;
   onRemove: () => void;
 }) {
   const { item, substitute, anyOwned } = slot;
@@ -134,7 +138,11 @@ function SlotRow({
               {substitute ? "代用を外す" : "手持ちを外す"}
             </button>
           </>
-        ) : null}
+        ) : (
+          <button type="button" className="link quiet" onClick={onReplace} disabled={busy}>
+            入れ替える
+          </button>
+        )}
         <button type="button" className="link quiet" onClick={onRemove} disabled={busy}>
           コーデから外す
         </button>
@@ -312,15 +320,18 @@ function CheckFilters<T extends string>({
 // すでにお手本か代用として入っているアイテムは出さない。一覧に無い服は「服を登録して足す」から登録してそのまま足す
 function AddItemPicker({
   look,
+  replacing,
   notice,
   onDone,
   onAddNew,
   onCancel,
 }: {
   look: LookDetailData;
+  // 渡すと「入れ替える」画面になる。押した服をこの枠のお手本にする（同じ種類に絞った状態で開く）
+  replacing?: Slot;
   notice?: string;
   onDone: () => void;
-  onAddNew: () => void;
+  onAddNew?: () => void;
   onCancel: () => void;
 }) {
   const version = useDataVersion();
@@ -330,21 +341,26 @@ function AddItemPicker({
   const inLook = new Set(look.slots.flatMap((slot) => [slot.item.id, ...(slot.substitute ? [slot.substitute.id] : [])]));
   // 絞り込み。どちらも何も選んでいなければすべてを出し、選んだものだけに絞る
   const [ownerships, setOwnerships] = useState<ReadonlySet<Ownership>>(() => new Set());
-  const [categories, setCategories] = useState<ReadonlySet<Category>>(() => new Set());
+  const [categories, setCategories] = useState<ReadonlySet<Category>>(() => new Set(replacing ? [replacing.item.category] : []));
   const addable = (candidates.data?.items ?? []).filter((item) => !inLook.has(item.id));
   // 足せる服がある種類だけを選べるようにする
   const presentCategories = CATEGORIES.filter((category) => addable.some((item) => item.category === category));
+  // 選べない（足せる服が無い）種類のチェックは効かせない（入れ替えで、同じ種類の服が 1 つも無いときに外せなくならないように）
+  const activeCategories = new Set(presentCategories.filter((category) => categories.has(category)));
   const others = addable.filter(
     (item) =>
       matchItem(item, query) &&
       (ownerships.size === 0 || ownerships.has(item.owned ? "owned" : "wanted")) &&
-      (categories.size === 0 || categories.has(item.category)),
+      (activeCategories.size === 0 || activeCategories.has(item.category)),
   );
   const groups = CATEGORIES.map((category) => ({
     category,
     items: others.filter((item) => item.category === category).sort((a, b) => Number(b.owned) - Number(a.owned)),
   })).filter((group) => group.items.length > 0);
-  const full = look.slots.length >= LIMITS.itemsPerLook;
+  const full = !replacing && look.slots.length >= LIMITS.itemsPerLook;
+  // 入れ替えると前のお手本も消えるか（「コーデから外す」と同じ。所有しておらず、ほかのコーデで使っていない）
+  const previous = replacing ? candidates.data?.items.find((item) => item.id === replacing.item.id) : undefined;
+  const deletesPrevious = previous !== undefined && !previous.owned && previous.lookCount <= 1;
   // 枠だけ足す: 種類を選ぶだけで、写真の無い「気になる」アイテムを作って足す（名前は任意。空なら種類の名前）
   const [frameOpen, setFrameOpen] = useState(false);
   const [frameName, setFrameName] = useState("");
@@ -371,6 +387,17 @@ function AddItemPicker({
 
   const pick = (item: ItemSummary) =>
     run(async () => {
+      if (replacing) {
+        let itemDeleted: boolean;
+        try {
+          ({ itemDeleted } = await api.replaceSlotItem(replacing.id, item.id));
+        } finally {
+          notifyDataChanged();
+        }
+        showToast(`「${itemPlain(item)}」に入れ替えた${itemDeleted ? `（前の「${itemPlain(replacing.item)}」は削除した）` : ""}`);
+        onDone();
+        return;
+      }
       try {
         await api.addLookItem(look.id, item.id);
       } finally {
@@ -382,15 +409,18 @@ function AddItemPicker({
 
   return (
     <div>
-      <h2>アイテムを足す</h2>
-      <p className="lead">押した服を、このコーデのお手本として足す。</p>
+      <h2>{replacing ? "アイテムを入れ替える" : "アイテムを足す"}</h2>
+      <p className="lead">
+        {replacing ? `押した服を、「${itemPlain(replacing.item)}」の代わりにこの枠のお手本にする。` : "押した服を、このコーデのお手本として足す。"}
+        {deletesPrevious ? "前のアイテムは気になるで、ほかのコーデで使っていないので削除する。" : ""}
+      </p>
       {notice ? (
         <p className="error" role="alert">
           {notice}
         </p>
       ) : null}
       {full ? <p className="field-note">アイテムは {LIMITS.itemsPerLook} 点までなので、これ以上は足せない。</p> : null}
-      {full ? null : frameOpen ? (
+      {full || replacing ? null : frameOpen ? (
         <div className="frame-add">
           <div className="section-label">枠だけ足す</div>
           <p className="field-note">持っていない服を、写真なしの「気になる」として足す。種類を押すとすぐ足す。</p>
@@ -454,7 +484,7 @@ function AddItemPicker({
             </div>
           ))
         ) : (
-          <p className="field-note">足せる服がまだ無い。「服を登録して足す」から登録する</p>
+          <p className="field-note">{replacing ? "入れ替えられる服がまだ無い。" : "足せる服がまだ無い。「服を登録して足す」から登録する"}</p>
         )
       ) : (
         <StatusMessage loading={candidates.loading} error={candidates.error} onRetry={candidates.reload} />
@@ -466,9 +496,11 @@ function AddItemPicker({
         <button type="button" className="btn" onClick={onCancel} disabled={busy}>
           やめる
         </button>
-        <button type="button" className="btn primary" onClick={onAddNew} disabled={busy || full}>
-          服を登録して足す
-        </button>
+        {onAddNew ? (
+          <button type="button" className="btn primary" onClick={onAddNew} disabled={busy || full}>
+            服を登録して足す
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -872,6 +904,7 @@ function LookBody({ look }: { look: LookDetailData }) {
             onUseSuggestion={() => void useSuggestion(slot)}
             onDismissSuggestion={() => void dismissSuggestion(slot)}
             onOpenItem={setItemId}
+            onReplace={() => setSheet({ kind: "replace", slot })}
             onRemove={() => void removeSlot(slot)}
           />
         ))}
@@ -918,6 +951,7 @@ function LookBody({ look }: { look: LookDetailData }) {
         {sheet.kind === "add" ? (
           <AddItemPicker look={look} notice={sheet.notice} onDone={closeSheet} onCancel={closeSheet} onAddNew={() => setSheet({ kind: "addNew" })} />
         ) : null}
+        {sheet.kind === "replace" ? <AddItemPicker look={look} replacing={sheet.slot} onDone={closeSheet} onCancel={closeSheet} /> : null}
         {sheet.kind === "addNew" ? (
           <ItemForm mode={{ kind: "create" }} quietDone onCancel={() => setSheet({ kind: "add" })} onDone={(id) => addRegistered(id)} />
         ) : null}

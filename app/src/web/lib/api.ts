@@ -24,6 +24,7 @@ import type {
   OwnershipFilter,
   Rect,
   RemoveSlotResponse,
+  ReplaceSlotItemResponse,
   Season,
   SlotRemovalPreview,
   TagsResponse,
@@ -131,6 +132,7 @@ export const api = {
   assignAnyOwned: (slotId: string) => request<OkResponse>(`/api/slots/${enc(slotId)}/any-owned`, { method: "PUT" }),
   slotRemoval: (slotId: string) => request<SlotRemovalPreview>(`/api/slots/${enc(slotId)}/removal`, { cache: "no-store" }),
   removeSlot: (slotId: string) => request<RemoveSlotResponse>(`/api/slots/${enc(slotId)}`, del),
+  replaceSlotItem: (slotId: string, itemId: string) => request<ReplaceSlotItemResponse>(`/api/slots/${enc(slotId)}/item`, sendJson("PUT", { itemId })),
 
   inbox: () => request<{ inbox: InboxEntry[] }>("/api/inbox"),
   upload: (image: Blob, width: number, height: number) =>
