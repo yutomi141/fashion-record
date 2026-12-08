@@ -59,7 +59,8 @@ const sendJson = (method: "POST" | "PUT", body?: unknown): RequestInit => ({
   headers: body === undefined ? undefined : { "Content-Type": "application/json" },
   body: body === undefined ? undefined : JSON.stringify(body),
 });
-const del: RequestInit = { method: "DELETE" };
+// 取り消しを待つ削除は、アプリを閉じる瞬間に送ることがあるので keepalive にする（閉じても届く）
+const del: RequestInit = { method: "DELETE", keepalive: true };
 
 // 画像 1 枚を multipart で送る
 function sendImage(method: "POST" | "PUT", image: Blob, fields: Record<string, string> = {}): RequestInit {

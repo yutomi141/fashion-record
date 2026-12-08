@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { shortDate, wearText } from "../src/web/lib/format";
 import { matchItem } from "../src/web/lib/itemSearch";
 import { applyTrim, findTrim, NO_TRIM } from "../src/web/lib/coverTrim";
+import { neighborIds, sortLooks, SWIPE_MIN_PX, swipeDirection, wornAgo } from "../src/web/lib/lookList";
 
 // 画面の中だけで使う、アイテムの言葉での絞り込みと、着た回数の表示を確かめる
 const item = { brand: "ＧＵ", name: "タックワイドパンツ", color: "ﾁｬｺｰﾙ", subcategory: null, note: "丈は長め" };
@@ -117,5 +118,44 @@ describe("表紙の帯外し（findTrim）", () => {
     expect(rect.y).toBeCloseTo(0.25);
     expect(rect.w).toBeCloseTo(0.6);
     expect(rect.h).toBeCloseTo(0.35);
+  });
+});
+
+describe("コーデの一覧の並べ替え・最後に着た日・前後・払い", () => {
+  const looks = [
+    { id: "a", lastWornOn: "2026-12-01" },
+    { id: "b", lastWornOn: null },
+    { id: "c", lastWornOn: "2026-11-20" },
+    { id: "d", lastWornOn: null },
+    { id: "e", lastWornOn: "2026-12-01" },
+  ];
+
+  it("着てない順は、まだ着ていないものが先、あとは古い順。同じなら元の並び", () => {
+    expect(sortLooks(looks, "unworn").map((look) => look.id)).toEqual(["b", "d", "c", "a", "e"]);
+    expect(sortLooks(looks, "added").map((look) => look.id)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("最後に着た日は、今日・昨日・N日前、30 日より前は日付", () => {
+    const format = (ymd: string) => `[${ymd}]`;
+    expect(wornAgo(null, "2026-12-08", format)).toBe("まだ着ていない");
+    expect(wornAgo("2026-12-08", "2026-12-08", format)).toBe("今日着た");
+    expect(wornAgo("2026-12-07", "2026-12-08", format)).toBe("昨日着た");
+    expect(wornAgo("2026-11-08", "2026-12-08", format)).toBe("30日前に着た");
+    expect(wornAgo("2026-11-07", "2026-12-08", format)).toBe("[2026-11-07]に着た");
+  });
+
+  it("前後のコーデは一覧の並びで決め、端や一覧に無いときは null", () => {
+    const ids = ["a", "b", "c"];
+    expect(neighborIds(ids, "b")).toEqual({ prev: "a", next: "c" });
+    expect(neighborIds(ids, "a")).toEqual({ prev: null, next: "b" });
+    expect(neighborIds(ids, "c")).toEqual({ prev: "b", next: null });
+    expect(neighborIds(ids, "x")).toEqual({ prev: null, next: null });
+  });
+
+  it("横に十分動き、縦の動きより十分大きいときだけ移る", () => {
+    expect(swipeDirection(-SWIPE_MIN_PX, 0)).toBe("next");
+    expect(swipeDirection(SWIPE_MIN_PX, 10)).toBe("prev");
+    expect(swipeDirection(-(SWIPE_MIN_PX - 1), 0)).toBeNull();
+    expect(swipeDirection(-100, 80)).toBeNull();
   });
 });

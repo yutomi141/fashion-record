@@ -57,7 +57,12 @@ export function App() {
   const route = useRoute();
   const version = useDataVersion();
   // 知らせはガラスのトーストで出す（showToast の呼び出し側はそのまま）
-  useToastListener((message) => glassToast(message, { duration: TOAST_MS }));
+  useToastListener((message, options) =>
+    glassToast(message, {
+      duration: options.durationMs ?? TOAST_MS,
+      action: options.action ? { label: options.action.label, onAction: () => options.action?.onAction() } : undefined,
+    }),
+  );
   const [add, setAdd] = useState<AddSheet>("none");
   // 下のタブに出す、未整理の残りの枚数
   const inbox = useLoad(() => api.inbox(), `tabs:${version}`);

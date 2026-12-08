@@ -601,3 +601,36 @@ img.cropped.contain { object-fit: contain; }
   .btn:active:not(:disabled), .search-clear:active, .wear-count:active, .wear-btn:active:not(:disabled), .worn-date:active, .upload:active:not(.busy),
   .paste-btn:active:not(:disabled), .merge-tile:active:not(:disabled) .merge-shot { transform: none; }
 }
+
+/* ── 毎日の操作を短くする ── */
+/* 一覧の並び（登録順・着てない順）。絞り込みより控えめに右へ寄せる */
+.sort-line { display: flex; justify-content: flex-end; gap: 14px; padding: 4px var(--pad) 0; font-size: 12px; }
+.sort-line button { color: var(--ink-3); padding: 4px 0; }
+.sort-line button[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
+
+/* カードの「着た」。表紙の右上に重ね、カードのリンクとは別に押せる */
+.look-card-wrap { position: relative; }
+.card-wear { position: absolute; top: 8px; right: 8px; min-width: 44px; padding: 6px 11px; border-radius: 99px; background: rgb(255 255 255 / 0.88); color: var(--indigo); font-size: 12px; font-weight: 700; box-shadow: 0 1px 4px rgb(0 0 0 / 0.12), inset 0 0 0 1px rgb(0 0 0 / 0.06); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: transform 0.22s var(--ease-out), background-color 0.3s, color 0.3s; }
+.card-wear:active:not(:disabled) { transform: scale(0.9); transition-duration: 0.1s; }
+.card-wear:disabled { opacity: 0.7; }
+.card-wear.done { background: var(--indigo); color: var(--on-indigo); }
+.card-wear.pop { animation: wear-pop 0.5s var(--spring); }
+/* 最後に着た日 */
+.look-worn { margin-top: 3px; font-size: 11px; color: var(--ink-3); }
+.look-worn.today { color: var(--indigo); font-weight: 700; }
+
+/* 表紙を測り終えるまで敷く、ぼかした写真。測り終えた表紙はふわっと重ねる */
+.cover-placeholder { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(18px) brightness(1.06); transform: scale(1.15); }
+.cover-frame.fade-in > .cropped, .cover-frame.fade-in > .cover-backdrop { animation: cover-in 0.3s var(--ease-out); }
+@keyframes cover-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* 詳細を左右に払って移ったとき、その向きから入ってくる */
+.detail-page.enter-next { animation: detail-in-next 0.28s var(--ease-out); }
+.detail-page.enter-prev { animation: detail-in-prev 0.28s var(--ease-out); }
+@keyframes detail-in-next { from { opacity: 0; transform: translateX(48px); } to { opacity: 1; transform: none; } }
+@keyframes detail-in-prev { from { opacity: 0; transform: translateX(-48px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .card-wear.pop, .cover-frame.fade-in > .cropped, .cover-frame.fade-in > .cover-backdrop, .detail-page.enter-next, .detail-page.enter-prev { animation: none; }
+  .card-wear:active:not(:disabled) { transform: none; }
+}

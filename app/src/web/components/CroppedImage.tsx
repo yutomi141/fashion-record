@@ -183,12 +183,15 @@ function useCoverLayout(src: string, rect: Rect, frame: RefObject<HTMLDivElement
 export function CoverImage({ src, crop, alt }: { src: string; crop: Rect | null; alt: string }) {
   const frame = useRef<HTMLDivElement | null>(null);
   const layout = useCoverLayout(src, crop ?? FULL_RECT, frame);
+  // 開いたときにまだ測っていない表紙は、測り終えるまでぼかした写真を先に敷く（空の枠を見せない）。
+  // 測り終えたあとも下に残し、表紙を描くまでの一瞬の空きを埋める。測り済みの表紙には敷かない
+  const [placeholder] = useState(() => !layoutCache.has(layoutKey(src, crop ?? FULL_RECT)));
 
   let content: ReactNode;
   if (layout === "error") {
     content = <div className="cropped cover no-image">画像を読み込めない</div>;
   } else if (layout === null) {
-    // 測るまでは空の枠
+    // 測るまでは、ぼかした写真だけ（下の placeholder）
     content = <div className="cropped cover" role="img" aria-label={alt} />;
   } else {
     const area = layout.rect ?? FULL_RECT;
@@ -204,7 +207,9 @@ export function CoverImage({ src, crop, alt }: { src: string; crop: Rect | null;
     );
   }
   return (
-    <div className="cover-frame" ref={frame}>
+    <div className={`cover-frame ${placeholder ? "fade-in" : ""}`} ref={frame}>
+      {/* 画面の外では読み込まない（loading="lazy"）。範囲は当てず、ぼかして色だけ見せる */}
+      {placeholder && layout !== "error" ? <img className="cover-placeholder" src={src} alt="" aria-hidden="true" loading="lazy" decoding="async" /> : null}
       {content}
     </div>
   );

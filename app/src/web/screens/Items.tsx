@@ -6,6 +6,7 @@ import { SearchBox } from "../components/SearchBox";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
 import { notifyDataChanged, showToast, useBusy, useDataVersion, useLoad } from "../lib/hooks";
+import { deleteWithUndo, isHidden, useHiddenChanges } from "../lib/pendingDelete";
 import { matchItem } from "../lib/itemSearch";
 import { ItemForm } from "./ItemForm";
 import { ItemSheet } from "./ItemSheet";
@@ -68,7 +69,9 @@ function Closet({ items, onOpen, selected }: { items: ItemSummary[]; onOpen: (id
 export function Items() {
   const version = useDataVersion();
   // 件数（所有／気になる）を出すため全件を読み、絞り込みは画面で行う
-  const { data, error, loading, reload } = useLoad(() => api.items(), `items:${version}`);
+  const { data, error, loading, reload } = useLoad(() => api.items(), `items:${version}`, "items");
+  // 消して取り消しを待っているアイテムを隠す
+  useHiddenChanges();
   const [filter, setFilter] = useState<OwnershipFilter>(DEFAULT_OWNERSHIP_FILTER);
   const [closed, setClosed] = useState<Category[]>(loadClosed);
   const [openItem, setOpenItem] = useState<string | null>(null);
@@ -82,7 +85,7 @@ export function Items() {
   const searching = query.trim() !== "";
   const { busy, run } = useBusy();
 
-  const all = data?.items ?? [];
+  const all = (data?.items ?? []).filter((item) => !isHidden(item.id));
   const ownedCount = all.filter((item) => item.owned).length;
   const shown = all.filter((item) => matches(item, filter) && matchItem(item, query));
 
@@ -97,35 +100,27 @@ export function Items() {
     setSelected(next);
   };
 
-  // 1 件ずつ削除する。コーデが空になるなどで断られたものは残し、理由をまとめて出す
+  // 一覧から隠して取り消しを待ち、待ち終えたら 1 件ずつ削除する（pendingDelete.ts）。
+  // コーデが空になるなどで断られたものは一覧に戻り、理由をまとめて出す
   const removeSelected = () => {
     if (!selected || selected.size === 0) return;
     const targets = all.filter((item) => selected.has(item.id));
     const used = targets.filter((item) => item.lookCount > 0).length;
-    const note = used > 0 ? `${used} 件はコーデで使っている。代用の無い枠はコーデから外れ、代用のある枠は代用をお手本にして残る。` : "";
-    if (!window.confirm(`選んだ ${targets.length} 件を削除する。${note}元に戻せない。よい？`)) return;
-    void run(async () => {
-      const failed: string[] = [];
-      const failedIds = new Set<string>();
-      let removed = 0;
-      for (const item of targets) {
-        try {
-          await api.deleteItem(item.id);
-          removed += 1;
-        } catch (e) {
-          failedIds.add(item.id);
-          failed.push(`「${item.name}」${e instanceof Error ? `：${e.message}` : ""}`);
+    setSelected(null);
+    deleteWithUndo({
+      ids: targets.map((item) => item.id),
+      message: used > 0 ? `${targets.length} 件削除した（${used} 件はコーデで使っていた）` : `${targets.length} 件削除した`,
+      commit: async () => {
+        const failed: string[] = [];
+        for (const item of targets) {
+          try {
+            await api.deleteItem(item.id);
+          } catch (e) {
+            failed.push(`「${item.name}」${e instanceof Error ? `：${e.message}` : ""}`);
+          }
         }
-      }
-      notifyDataChanged();
-      if (failed.length === 0) {
-        showToast(`${removed} 件削除した`);
-        setSelected(null);
-        return;
-      }
-      // 断られたものだけを選んだまま残す
-      setSelected(failedIds);
-      window.alert(`${removed} 件削除した。次の ${failed.length} 件は削除できなかった。\n${failed.join("\n")}`);
+        if (failed.length > 0) window.alert(`次の ${failed.length} 件は削除できなかった。\n${failed.join("\n")}`);
+      },
     });
   };
 

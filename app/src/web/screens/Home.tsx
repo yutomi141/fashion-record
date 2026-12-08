@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { jstDate } from "../../shared/dates";
 import { DEFAULT_LOOK_FILTER, LOOK_FILTERS, LOOK_FILTER_LABEL, type LookFilter, type LookSearchResponse, type LookSummary, SEASONS, SEASON_LABEL, type Season } from "../../shared/domain";
 import { tagKey } from "../../shared/tags";
 import { GlassTabs } from "../components/liquid-glass/glass-tabs";
@@ -6,13 +7,17 @@ import { LookCover, Meter, StatusMessage, itemPlain } from "../components/parts"
 import { SearchBox } from "../components/SearchBox";
 import { api } from "../lib/api";
 import { openLookWithCover } from "../lib/coverTransition";
-import { type Loaded, useDataVersion, useDebounced, useLoad } from "../lib/hooks";
+import { shortDate } from "../lib/format";
+import { type Loaded, prefetchLoad, useBusy, useChangePulse, useDataVersion, useDebounced, useLoad } from "../lib/hooks";
+import { LOOK_SORTS, LOOK_SORT_LABEL, type LookSort, sortLooks, wornAgo } from "../lib/lookList";
+import { isHidden, useHiddenChanges } from "../lib/pendingDelete";
+import { logTodayWithUndo } from "../lib/wear";
 import { currentSeason } from "../lib/season";
 
 // 一覧の状態（季節・絞り込み・タグ・検索の言葉・流した位置）。コーデを開いて戻ったときに戻す。
 // 画面を移ると一覧は作り直されるので、タブを閉じるまでの間だけ端末に残す
 const LIST_STATE_KEY = "fukulog.homeList";
-type ListState = { season: Season; filter: LookFilter; tag: string | null; query: string; scrollY: number };
+type ListState = { season: Season; filter: LookFilter; tag: string | null; query: string; sort: LookSort; scrollY: number };
 
 // コーデの検索の言葉の上限（サーバーと同じ）と、打ち終わるのを待つ時間
 const SEARCH_QUERY_MAX = 40;
@@ -21,7 +26,7 @@ const SEARCH_DEBOUNCE_MS = 250;
 const SEARCH_RESULT_CAP = 50;
 
 function loadListState(): ListState {
-  const fallback: ListState = { season: currentSeason(), filter: DEFAULT_LOOK_FILTER, tag: null, query: "", scrollY: 0 };
+  const fallback: ListState = { season: currentSeason(), filter: DEFAULT_LOOK_FILTER, tag: null, query: "", sort: "added", scrollY: 0 };
   try {
     const raw: unknown = JSON.parse(sessionStorage.getItem(LIST_STATE_KEY) ?? "null");
     if (!raw || typeof raw !== "object") return fallback;
@@ -31,6 +36,7 @@ function loadListState(): ListState {
       filter: LOOK_FILTERS.find((f) => f === saved.filter) ?? fallback.filter,
       tag: typeof saved.tag === "string" ? saved.tag : null,
       query: typeof saved.query === "string" ? saved.query.slice(0, SEARCH_QUERY_MAX) : "",
+      sort: LOOK_SORTS.find((s) => s === saved.sort) ?? fallback.sort,
       scrollY: typeof saved.scrollY === "number" && saved.scrollY > 0 ? saved.scrollY : 0,
     };
   } catch {
@@ -45,6 +51,23 @@ function saveListState(state: ListState): void {
     // 残せない端末では、戻ったときに最初の状態になるだけ
   }
 }
+
+// 一覧に出しているコーデの並び。詳細で左右に払ったときに、前後のコーデを決めるのに使う（LookDetail.tsx）
+export const LOOK_ORDER_KEY = "fukulog.lookOrder";
+
+function saveLookOrder(ids: string[]): void {
+  try {
+    sessionStorage.setItem(LOOK_ORDER_KEY, JSON.stringify(ids));
+  } catch {
+    // 残せない端末では、詳細で払っても移らないだけ
+  }
+}
+
+// 詳細の読み込みの覚えの名前（LookDetail.tsx と合わせる）
+export const lookCacheKey = (id: string): string => `look:${id}`;
+
+// 「着た」を押したときにボタンを弾ませる長さ（styles.css の .card-wear.pop と合わせる）
+const CARD_WEAR_POP_MS = 500;
 
 // 一覧の画面（#/）を出しているか。コーデへ移った直後の scroll（上へ戻す動き）を、一覧の位置として残さないために見る
 const onHomeRoute = (): boolean => ["", "#", "#/"].includes(location.hash);
@@ -74,41 +97,67 @@ function usePreloadSeasonArt(): void {
   }, []);
 }
 
-// 表紙は、投稿の写真があれば写真、無ければ（自分で組んだコーデ）服を並べた絵
+// 表紙は、投稿の写真があれば写真、無ければ（自分で組んだコーデ）服を並べた絵。
+// 表紙の右上の「着た」で、詳細を開かずに今日着たと記録できる（カードのリンクとは別のボタン）
 function LookCard({ look }: { look: LookSummary }) {
   const rest = look.total - look.filled;
   const missing = missingPiece(look);
   const href = `#/look/${encodeURIComponent(look.id)}`;
+  const todayJst = jstDate(new Date());
+  const wornToday = look.lastWornOn === todayJst;
+  const { busy, run } = useBusy();
+  const [wearTick, setWearTick] = useState(0);
+  const pop = useChangePulse(wearTick, CARD_WEAR_POP_MS);
+  const logWear = () =>
+    void run(async () => {
+      setWearTick((n) => n + 1);
+      await logTodayWithUndo(look.id);
+    }, "記録できなかった");
   return (
-    <a
-      className="look-card"
-      href={href}
-      onClick={(event) => {
-        // 新しいタブで開くなどの操作は、ブラウザに任せる
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        if (openLookWithCover(href, event.currentTarget.querySelector<HTMLElement>(".look-photo"))) event.preventDefault();
-      }}
-    >
-      <LookCover look={look}>
-        {rest === 0 && look.total > 0 ? <span className="complete">フルセット</span> : null}
-      </LookCover>
-      <div className="look-title">{look.title}</div>
-      {missing ? <div className="look-missing">あと 1 点：{missing}</div> : null}
-      <div className="look-sub">
-        <Meter total={look.total} filled={look.filled} />
-        <span>
-          {look.filled}/{look.total}
-        </span>
-        {rest > 0 && look.filled > 0 && !missing ? <span>あと{rest}点</span> : null}
-      </div>
-    </a>
+    <div className="look-card-wrap">
+      <a
+        className="look-card"
+        href={href}
+        // 押し始めたら詳細を読んでおく（開いたときにすぐ出る）
+        onPointerDown={() => prefetchLoad(lookCacheKey(look.id), () => api.look(look.id))}
+        onClick={(event) => {
+          // 新しいタブで開くなどの操作は、ブラウザに任せる
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (openLookWithCover(href, event.currentTarget.querySelector<HTMLElement>(".look-photo"))) event.preventDefault();
+        }}
+      >
+        <LookCover look={look}>
+          {rest === 0 && look.total > 0 ? <span className="complete">フルセット</span> : null}
+        </LookCover>
+        <div className="look-title">{look.title}</div>
+        {missing ? <div className="look-missing">あと 1 点：{missing}</div> : null}
+        <div className="look-sub">
+          <Meter total={look.total} filled={look.filled} />
+          <span>
+            {look.filled}/{look.total}
+          </span>
+          {rest > 0 && look.filled > 0 && !missing ? <span>あと{rest}点</span> : null}
+        </div>
+        <div className={`look-worn ${wornToday ? "today" : ""}`}>{wornAgo(look.lastWornOn, todayJst, shortDate)}</div>
+      </a>
+      <button
+        type="button"
+        className={`card-wear ${wornToday ? "done" : ""} ${pop ? "pop" : ""}`}
+        onClick={logWear}
+        disabled={busy}
+        aria-label={wornToday ? `「${look.title}」は今日着たと記録してある` : `「${look.title}」を今日着たと記録する`}
+      >
+        {wornToday ? "着た ✓" : "着た"}
+      </button>
+    </div>
   );
 }
 
 // 季節をまたいでコーデを探した結果
-function SearchResults({ query, result }: { query: string; result: Loaded<LookSearchResponse | null> }) {
+function SearchResults({ query, result, sort }: { query: string; result: Loaded<LookSearchResponse | null>; sort: LookSort }) {
   const { data, error, loading, reload } = result;
-  const looks = data?.looks ?? [];
+  const looks = sortLooks((data?.looks ?? []).filter((look) => !isHidden(look.id)), sort);
+  useEffect(() => saveLookOrder(looks.map((look) => look.id)));
   return (
     <>
       <p className="search-count" role="status">
@@ -136,21 +185,26 @@ export function Home() {
   const [tag, setTag] = useState<string | null>(initial.tag);
   // 季節をまたぐ検索の言葉。入っているあいだは、季節の一覧の代わりに検索の結果を出す
   const [query, setQuery] = useState(initial.query);
+  // 並び（登録順・着てない順）。季節を替えても保つ
+  const [sort, setSort] = useState<LookSort>(initial.sort);
+  // 消して取り消しを待っているコーデを隠すため、隠す ID が変わったら描き直す
+  useHiddenChanges();
   const searchQuery = useDebounced(query.trim(), SEARCH_DEBOUNCE_MS);
   const searching = query.trim() !== "";
   const version = useDataVersion();
   usePreloadSeasonArt();
   // 絞り込みはサーバーで行う
-  const { data, error, loading, reload } = useLoad(() => api.looks(season, filter, tag), `${season}:${filter}:${tag ?? ""}:${version}`);
+  const listKey = `${season}:${filter}:${tag ?? ""}`;
+  const { data, error, loading, reload } = useLoad(() => api.looks(season, filter, tag), `${listKey}:${version}`, `looks:${listKey}`);
   // 検索はサーバーで行う（打ち終わるのを待ってから送る）
-  const search = useLoad(() => (searchQuery ? api.searchLooks(searchQuery) : Promise.resolve(null)), `search:${searchQuery}:${version}`);
+  const search = useLoad(() => (searchQuery ? api.searchLooks(searchQuery) : Promise.resolve(null)), `search:${searchQuery}:${version}`, `search:${searchQuery}`);
 
   // 流した位置を覚える。戻すのは、一覧のデータが届いて高さが決まってから 1 回だけ
   const scrollRef = useRef(initial.scrollY);
   const pendingScroll = useRef<number | null>(initial.scrollY > 0 ? initial.scrollY : null);
-  const stateRef = useRef({ season, filter, tag, query });
-  stateRef.current = { season, filter, tag, query };
-  useEffect(() => saveListState({ season, filter, tag, query, scrollY: scrollRef.current }), [season, filter, tag, query]);
+  const stateRef = useRef({ season, filter, tag, query, sort });
+  stateRef.current = { season, filter, tag, query, sort };
+  useEffect(() => saveListState({ season, filter, tag, query, sort, scrollY: scrollRef.current }), [season, filter, tag, query, sort]);
   useEffect(() => {
     let frame = 0;
     const onScroll = () => {
@@ -186,7 +240,11 @@ export function Home() {
     setTag(null);
     setQuery("");
   };
-  const looks = data?.looks ?? [];
+  const looks = sortLooks((data?.looks ?? []).filter((look) => !isHidden(look.id)), sort);
+  // 一覧の並びを残す（検索中は検索の結果の並びを SearchResults が残す）
+  useEffect(() => {
+    if (!searching) saveLookOrder(looks.map((look) => look.id));
+  });
   const tagSelected = (label: string) => tag !== null && tagKey(tag) === tagKey(label);
   // 選んでいるタグが一覧から消えた場合（コーデを直してタグを外したときなど）も、解除できるよう末尾に残す
   const listed = data?.tags ?? [];
@@ -253,9 +311,16 @@ export function Home() {
         )}
         <SearchBox value={query} onChange={setQuery} label="コーデを探す（季節をまたぐ）" placeholder="探す" maxLength={SEARCH_QUERY_MAX} className="home-search" />
       </div>
+      <div className="sort-line" role="group" aria-label="並び">
+        {LOOK_SORTS.map((key) => (
+          <button key={key} type="button" aria-pressed={sort === key} onClick={() => setSort(key)}>
+            {LOOK_SORT_LABEL[key]}
+          </button>
+        ))}
+      </div>
       {searching ? (
         searchQuery !== "" ? (
-          <SearchResults query={searchQuery} result={search} />
+          <SearchResults query={searchQuery} result={search} sort={sort} />
         ) : (
           <p className="search-count">探している</p>
         )

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isCalendarDate, jstDate } from "../../shared/dates";
 import { CATEGORIES, CATEGORY_LABEL, type ItemSummary, LIMITS, type LookDetail as LookDetailData, type LookWear, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
 import { CropEditor } from "../components/CropEditor";
@@ -8,12 +8,16 @@ import { SearchBox } from "../components/SearchBox";
 import { Sheet } from "../components/Sheet";
 import { api, errorText } from "../lib/api";
 import { shortDate, wearText } from "../lib/format";
-import { notifyDataChanged, showToast, today, useBusy, useChangePulse, useDataVersion, useLoad } from "../lib/hooks";
+import { forgetLoaded, notifyDataChanged, peekLoaded, prefetchLoad, showToast, today, useBusy, useChangePulse, useDataVersion, useLoad } from "../lib/hooks";
+import { neighborIds, swipeDirection } from "../lib/lookList";
+import { deleteWithUndo, isHidden, useHiddenChanges } from "../lib/pendingDelete";
+import { logTodayWithUndo } from "../lib/wear";
 import { matchItem } from "../lib/itemSearch";
 import { resizeImage } from "../lib/resizeImage";
 import { currentSeason } from "../lib/season";
 import { ItemForm } from "./ItemForm";
 import { ItemSheet } from "./ItemSheet";
+import { LOOK_ORDER_KEY, lookCacheKey } from "./Home";
 import { LookForm } from "./LookForm";
 
 // 「自分で組む」コーデの写真（このコーデが持ち主の写真）の URL の頭
@@ -429,21 +433,18 @@ function WornPhotos({ lookId, photos }: { lookId: string; photos: WornPhoto[] })
       showToast("着た写真を追加した");
     }, "写真を追加できなかった");
   };
-  const remove = (photo: WornPhoto) => {
-    if (!window.confirm("この写真を削除する？元に戻せない。")) return;
-    void run(async () => {
-      await api.deleteWorn(lookId, photo.id);
-      notifyDataChanged();
-      showToast("着た写真を削除した");
-    });
-  };
+  // すぐには消さず、取り消しを待ってから消す（pendingDelete.ts）
+  const remove = (photo: WornPhoto) =>
+    deleteWithUndo({ ids: [photo.id], commit: () => api.deleteWorn(lookId, photo.id).then(() => undefined), message: "着た写真を削除した", failMessage: "写真を削除できなかった" });
+  useHiddenChanges();
+  const shownPhotos = photos.filter((photo) => !isHidden(photo.id));
 
   return (
     <>
-      <div className="section-label">着た写真 {photos.length > 0 ? photos.length : ""}</div>
-      {photos.length > 0 ? (
+      <div className="section-label">着た写真 {shownPhotos.length > 0 ? shownPhotos.length : ""}</div>
+      {shownPhotos.length > 0 ? (
         <div className="worn">
-          {photos.map((photo) => {
+          {shownPhotos.map((photo) => {
             const draft = dateDrafts[photo.id];
             const dirty = draft !== undefined && draft !== (photo.wornOn ?? "");
             return (
@@ -478,7 +479,7 @@ function WornPhotos({ lookId, photos }: { lookId: string; photos: WornPhoto[] })
           })}
         </div>
       ) : null}
-      {photos.length > 0 ? <p className="field-note worn-hint">日付を押すと、着た日を直せる。</p> : null}
+      {shownPhotos.length > 0 ? <p className="field-note worn-hint">日付を押すと、着た日を直せる。</p> : null}
       <label className={`quiet-box ${busy ? "busy" : ""}`}>
         {busy ? "送信中" : "＋ 着た写真を追加する"}
         <small>任意。お手本と並べて見られる</small>
@@ -503,17 +504,12 @@ function WornPhotos({ lookId, photos }: { lookId: string; photos: WornPhoto[] })
 function WearList({ lookId, onClose }: { lookId: string; onClose: () => void }) {
   const version = useDataVersion();
   const wears = useLoad(() => api.lookWears(lookId), `wears:${lookId}:${version}`);
-  const { busy, error, run } = useBusy();
-  const list = wears.data?.wears ?? [];
+  useHiddenChanges();
+  const list = (wears.data?.wears ?? []).filter((wear) => !isHidden(wear.id));
 
-  const remove = (wear: LookWear) => {
-    if (!window.confirm(`${shortDate(wear.wornOn)}に着た記録を消す？元に戻せない。`)) return;
-    void run(async () => {
-      await api.deleteWear(wear.id);
-      notifyDataChanged();
-      showToast(`${shortDate(wear.wornOn)}の記録を消した`);
-    }, "消せなかった");
-  };
+  // すぐには消さず、取り消しを待ってから消す（pendingDelete.ts）
+  const remove = (wear: LookWear) =>
+    deleteWithUndo({ ids: [wear.id], commit: () => api.deleteWear(wear.id).then(() => undefined), message: `${shortDate(wear.wornOn)}の記録を消した` });
 
   return (
     <div>
@@ -525,7 +521,7 @@ function WearList({ lookId, onClose }: { lookId: string; onClose: () => void }) 
               <li key={wear.id}>
                 <span className="wear-date">{shortDate(wear.wornOn)}</span>
                 <span className="wear-meta">{[wear.actor === "agent" ? "AI が記録" : null, wear.note].filter(Boolean).join("・")}</span>
-                <button type="button" className="link quiet" onClick={() => remove(wear)} disabled={busy}>
+                <button type="button" className="link quiet" onClick={() => remove(wear)}>
                   消す
                 </button>
               </li>
@@ -537,11 +533,8 @@ function WearList({ lookId, onClose }: { lookId: string; onClose: () => void }) 
       ) : (
         <StatusMessage loading={wears.loading} error={wears.error} onRetry={wears.reload} />
       )}
-      <p className="error" role="alert">
-        {error}
-      </p>
       <div className="actions">
-        <button type="button" className="btn" onClick={onClose} disabled={busy}>
+        <button type="button" className="btn" onClick={onClose}>
           閉じる
         </button>
       </div>
@@ -565,10 +558,8 @@ function LookBody({ look }: { look: LookDetailData }) {
   // 記録の取り消しは、「着た n 回」から開く着た日の一覧で行う（消す道を 1 つにする）
   const logToday = () =>
     run(async () => {
-      const result = await api.logWear(look.id, jstDate(new Date()));
+      await logTodayWithUndo(look.id);
       setWearTick((n) => n + 1);
-      notifyDataChanged();
-      showToast(result.alreadyLogged ? "今日の分はもう記録してある" : "今日着たと記録した");
     }, "記録できなかった");
   // 「これを元に組む」で選んでおくアイテム。枠ごとに、代用があれば代用、無ければお手本
   const baseItemIds = [...new Set(look.slots.map((slot) => slot.substitute?.id ?? slot.item.id))];
@@ -655,14 +646,17 @@ function LookBody({ look }: { look: LookDetailData }) {
       showToast("写真を外した");
     });
   };
+  // 一覧へ戻り、一覧から隠して取り消しを待つ。待ち終えたら消す（pendingDelete.ts）
   const remove = () => {
-    if (!window.confirm(`「${look.title}」を削除する？アイテムは残る。元に戻せない。`)) return;
-    void run(async () => {
-      await api.deleteLook(look.id);
-      // 先に一覧へ移ってから知らせる（消したコーデを読み込み直さない）
-      location.hash = "#/";
-      notifyDataChanged();
-      showToast("コーデを削除した");
+    location.hash = "#/";
+    deleteWithUndo({
+      ids: [look.id],
+      commit: async () => {
+        await api.deleteLook(look.id);
+        forgetLoaded(lookCacheKey(look.id));
+      },
+      message: `「${look.title}」を削除した`,
+      failMessage: "コーデを削除できなかった",
     });
   };
 
@@ -852,11 +846,126 @@ function LookBody({ look }: { look: LookDetailData }) {
   );
 }
 
+// 一覧に出していたコーデの並び（Home.tsx が残す）
+function readLookOrder(): string[] {
+  try {
+    const raw: unknown = JSON.parse(sessionStorage.getItem(LOOK_ORDER_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+// 払ったときに指に付いてくる量（動いた距離に掛ける）と、払い始めとみなす横の動き
+const SWIPE_FOLLOW = 0.35;
+const SWIPE_START_PX = 12;
+// 画面の端から始めた払いは、端末の「戻る」の操作に任せる
+const SWIPE_EDGE_PX = 24;
+// 払っても移らない場所（入力・シート・写真の拡大など）
+const SWIPE_IGNORE = 'input, textarea, select, [role="dialog"], .no-swipe';
+// 払って移ったときの、新しいコーデが入ってくる向き。移った先の詳細が 1 回だけ読む
+let arrivedFrom: "prev" | "next" | null = null;
+
+// 詳細を左右に払って、一覧の並びの前後のコーデへ移る。前後のコーデは先に読んでおく
+function useSwipeBetweenLooks(id: string, page: RefObject<HTMLDivElement | null>): void {
+  useEffect(() => {
+    const { prev, next } = neighborIds(readLookOrder(), id);
+    for (const neighbor of [prev, next]) {
+      if (neighbor) prefetchLoad(lookCacheKey(neighbor), () => api.look(neighbor));
+    }
+    let start: { x: number; y: number } | null = null;
+    let dragging = false;
+    const setShift = (px: number) => {
+      const element = page.current;
+      if (!element) return;
+      element.style.transform = px === 0 ? "" : `translateX(${px}px)`;
+    };
+    const onStart = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      start = null;
+      dragging = false;
+      if (!touch || event.touches.length > 1) return;
+      if (touch.clientX < SWIPE_EDGE_PX || touch.clientX > window.innerWidth - SWIPE_EDGE_PX) return;
+      if (event.target instanceof Element && event.target.closest(SWIPE_IGNORE)) return;
+      if (document.querySelector(".sheet.open")) return;
+      start = { x: touch.clientX, y: touch.clientY };
+    };
+    const onMove = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      if (!start || !touch) return;
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      if (!dragging) {
+        // 縦に流しているときは付いていかない
+        if (Math.abs(dy) > Math.abs(dx)) {
+          start = null;
+          return;
+        }
+        if (Math.abs(dx) < SWIPE_START_PX) return;
+        dragging = true;
+      }
+      // 端のコーデでは、少しだけ動かして先が無いことを伝える
+      const { prev: before, next: after } = neighborIds(readLookOrder(), id);
+      const blocked = (dx > 0 && !before) || (dx < 0 && !after);
+      setShift(dx * SWIPE_FOLLOW * (blocked ? 0.3 : 1));
+    };
+    const onEnd = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      const from = start;
+      start = null;
+      const element = page.current;
+      if (element) {
+        element.style.transition = "transform 0.2s var(--ease-out)";
+        setShift(0);
+        window.setTimeout(() => {
+          if (element) element.style.transition = "";
+        }, 220);
+      }
+      if (!from || !touch || !dragging) return;
+      const direction = swipeDirection(touch.clientX - from.x, touch.clientY - from.y);
+      if (!direction) return;
+      const target = neighborIds(readLookOrder(), id)[direction];
+      if (!target) return;
+      arrivedFrom = direction;
+      // 履歴を積まない（戻るで一覧へ戻れるように）
+      location.replace(`#/look/${encodeURIComponent(target)}`);
+    };
+    window.addEventListener("touchstart", onStart, { passive: true });
+    window.addEventListener("touchmove", onMove, { passive: true });
+    window.addEventListener("touchend", onEnd, { passive: true });
+    window.addEventListener("touchcancel", onEnd, { passive: true });
+    return () => {
+      window.removeEventListener("touchstart", onStart);
+      window.removeEventListener("touchmove", onMove);
+      window.removeEventListener("touchend", onEnd);
+      window.removeEventListener("touchcancel", onEnd);
+    };
+  }, [id, page]);
+}
+
 export function LookDetail({ id }: { id: string }) {
   const version = useDataVersion();
-  const { data: look, error, loading, reload } = useLoad(() => api.look(id), `${id}:${version}`);
+  const loaded = useLoad(() => api.look(id), `${id}:${version}`, lookCacheKey(id));
+  const { error, loading, reload } = loaded;
+  // 払って移った直後は、前のコーデの内容が残っているので、覚えている内容を先に出す
+  const look = loaded.data?.id === id ? loaded.data : (peekLoaded<LookDetailData>(lookCacheKey(id)) ?? null);
+  const page = useRef<HTMLDivElement | null>(null);
+  useSwipeBetweenLooks(id, page);
+  // 払って移ってきたときは、その向きから入ってくる
+  const [arrival] = useState(() => {
+    const from = arrivedFrom;
+    arrivedFrom = null;
+    return from;
+  });
+  const [entered, setEntered] = useState<{ id: string; from: "prev" | "next" } | null>(arrival ? { id, from: arrival } : null);
+  // 描く前に向きを決める（入ってくる前の位置で一瞬見えないように）
+  useLayoutEffect(() => {
+    if (arrivedFrom === null) return;
+    setEntered({ id, from: arrivedFrom });
+    arrivedFrom = null;
+  }, [id]);
 
-  if (!look || look.id !== id) {
+  if (!look) {
     return (
       <div className="page">
         <a className="link" href="#/">
@@ -866,5 +975,10 @@ export function LookDetail({ id }: { id: string }) {
       </div>
     );
   }
-  return <LookBody key={look.id} look={look} />;
+  const enterClass = entered?.id === id ? `enter-${entered.from}` : "";
+  return (
+    <div ref={page} className={`detail-page ${enterClass}`} key={look.id}>
+      <LookBody key={look.id} look={look} />
+    </div>
+  );
 }

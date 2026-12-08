@@ -27,24 +27,73 @@ export function useRoute(): Route {
 
 export type Loaded<T> = { data: T | null; error: string | null; loading: boolean; reload: () => void };
 
+// ── 読み込んだ内容の覚え ──
+// 画面を移ると部品は作り直され、読み込み直すまで空になる。前に読んだ内容を覚えておき、
+// 同じ画面に戻ったときは先にそれを出し、裏で読み込み直して差し替える
+const LOAD_CACHE_MAX = 80;
+const loadCache = new Map<string, unknown>();
+
+function rememberLoaded(cacheKey: string, data: unknown): void {
+  // 古いものから捨てる（Map は入れた順を保つので、入れ直して新しくする）
+  loadCache.delete(cacheKey);
+  loadCache.set(cacheKey, data);
+  while (loadCache.size > LOAD_CACHE_MAX) {
+    const oldest = loadCache.keys().next().value;
+    if (oldest === undefined) break;
+    loadCache.delete(oldest);
+  }
+}
+
+// 開く前に読んでおく（隣のコーデなど）。覚えているものがあれば何もしない。失敗しても黙って捨てる
+export function prefetchLoad<T>(cacheKey: string, load: () => Promise<T>): void {
+  if (loadCache.has(cacheKey)) return;
+  load()
+    .then((data) => rememberLoaded(cacheKey, data))
+    .catch(() => undefined);
+}
+
+// 覚えている内容を、読み込まずに見る（無ければ undefined）
+export function peekLoaded<T>(cacheKey: string): T | undefined {
+  return loadCache.get(cacheKey) as T | undefined;
+}
+
+// 覚えている内容を捨てる（消したコーデを開き直したときに出さないなど）
+export function forgetLoaded(cacheKey: string): void {
+  loadCache.delete(cacheKey);
+}
+
 // 読み込みの状態（読み込み中・失敗・成功）をまとめて持つ。
-// key が変わったら読み込み直し、古い応答が後から届いても捨てる
-export function useLoad<T>(load: () => Promise<T>, key: string): Loaded<T> {
-  const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
+// key が変わったら読み込み直し、古い応答が後から届いても捨てる。
+// cacheKey を渡すと、前に読んだ内容を先に出し（読み込み中の印は出さない）、裏で読み込み直す
+export function useLoad<T>(load: () => Promise<T>, key: string, cacheKey?: string): Loaded<T> {
+  const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean }>(() => {
+    const cached = cacheKey === undefined ? undefined : loadCache.get(cacheKey);
+    return cached === undefined ? { data: null, error: null, loading: true } : { data: cached as T, error: null, loading: false };
+  });
   const [tick, setTick] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const cacheKeyRef = useRef(cacheKey);
+  cacheKeyRef.current = cacheKey;
 
   useEffect(() => {
     let stale = false;
-    setState((prev) => ({ ...prev, error: null, loading: true }));
+    const currentCacheKey = cacheKeyRef.current;
+    const cached = currentCacheKey === undefined ? undefined : loadCache.get(currentCacheKey);
+    // 覚えている内容があれば、それを出したまま裏で読み込む
+    if (cached !== undefined) setState({ data: cached as T, error: null, loading: false });
+    else setState((prev) => ({ ...prev, error: null, loading: true }));
     loadRef
       .current()
       .then((data) => {
+        if (currentCacheKey !== undefined) rememberLoaded(currentCacheKey, data);
         if (!stale) setState({ data, error: null, loading: false });
       })
       .catch((e: unknown) => {
-        if (!stale) setState({ data: null, error: e instanceof Error ? e.message : "読み込めなかった", loading: false });
+        if (stale) return;
+        const message = e instanceof Error ? e.message : "読み込めなかった";
+        // 覚えている内容を出しているときは、それを残す（電波が悪いときも前の内容は見られる）
+        setState((prev) => (cached !== undefined ? { ...prev, loading: false } : { data: null, error: message, loading: false }));
       });
     return () => {
       stale = true;
@@ -77,18 +126,25 @@ export function useDataVersion(): number {
 const TOAST = "fukulog:toast";
 export const TOAST_MS = 2200;
 
-export function showToast(message: string): void {
-  window.dispatchEvent(new CustomEvent<string>(TOAST, { detail: message }));
+// 知らせに付けるボタン（「取り消し」など）。durationMs は出しておく長さ（省くと TOAST_MS）
+export type ToastAction = { label: string; onAction: () => void };
+export type ToastOptions = { action?: ToastAction; durationMs?: number };
+type ToastDetail = { message: string } & ToastOptions;
+
+export function showToast(message: string, options: ToastOptions = {}): void {
+  window.dispatchEvent(new CustomEvent<ToastDetail>(TOAST, { detail: { message, ...options } }));
 }
 
 // 知らせを受け取るたびに listener を呼ぶ（同じ文が続いても毎回呼ぶ）。出し方は受け取る側が決める
-export function useToastListener(listener: (message: string) => void): void {
+export function useToastListener(listener: (message: string, options: ToastOptions) => void): void {
   const listenerRef = useRef(listener);
   listenerRef.current = listener;
   useEffect(() => {
     const onToast = (event: Event) => {
-      const message = (event as CustomEvent<string>).detail;
-      if (typeof message === "string" && message !== "") listenerRef.current(message);
+      const detail = (event as CustomEvent<ToastDetail | undefined>).detail;
+      if (!detail || typeof detail.message !== "string" || detail.message === "") return;
+      const { message, ...options } = detail;
+      listenerRef.current(message, options);
     };
     window.addEventListener(TOAST, onToast);
     return () => window.removeEventListener(TOAST, onToast);
