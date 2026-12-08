@@ -32,12 +32,14 @@ export class ItemService {
     await this.db.batch([
       this.db
         .prepare(
-          `INSERT INTO items (id, category, subcategory, brand, name, color, size, price, product_url, owned, note)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
+          `INSERT INTO items (id, category, subcategory, brand, name, color, size, price, product_url, owned, note, frame)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
         )
         .bind(
           id, input.category, input.subcategory, input.brand, input.name, input.color, input.size, input.price, input.productUrl,
           input.owned ? 1 : 0, input.note ?? null,
+          // 所有しているものは枠ではない
+          input.frame && !input.owned ? 1 : 0,
         ),
       activityStatement(this.db, { type: "item_created", actor: "owner", itemIds: [id] }),
     ]);
@@ -89,7 +91,8 @@ export class ItemService {
       ? `UPDATE slots SET ${NO_SUGGESTION} WHERE item_id = ?1 AND suggested_substitute_id IS NOT NULL`
       : `UPDATE slots SET ${NO_SUGGESTION} WHERE suggested_substitute_id = ?1`;
     const [updated, cleared] = await this.db.batch([
-      this.db.prepare("UPDATE items SET owned = ?2 WHERE id = ?1").bind(id, owned ? 1 : 0),
+      // 所有にした「枠だけ」のアイテムは、ふつうのアイテムに戻す
+      this.db.prepare("UPDATE items SET owned = ?2, frame = CASE WHEN ?2 = 1 THEN 0 ELSE frame END WHERE id = ?1").bind(id, owned ? 1 : 0),
       this.db.prepare(clear).bind(id),
       this.db.prepare(clearSuggestion).bind(id),
     ]);
@@ -105,7 +108,8 @@ export class ItemService {
     const before = await this.imageKeyOf(id);
     const key = await this.store.saveWith(IMAGE_PREFIX.item, file, async (key) => {
       const result = await this.db
-        .prepare("UPDATE items SET image_key = ?2, crop_x = NULL, crop_y = NULL, crop_w = NULL, crop_h = NULL WHERE id = ?1")
+        // 写真を付けた「枠だけ」のアイテムは、ふつうのアイテムに戻す
+        .prepare("UPDATE items SET image_key = ?2, crop_x = NULL, crop_y = NULL, crop_w = NULL, crop_h = NULL, frame = 0 WHERE id = ?1")
         .bind(id, key)
         .run();
       if (!result.meta.changes) throw notFound("アイテム");
@@ -154,7 +158,7 @@ export class ItemService {
     const [updated] = await this.db.batch([
       // 確かめた後に画像が変わっていたら書き換えない（消す画像を取り違えないため）
       this.db
-        .prepare("UPDATE items SET image_key = ?2, crop_x = NULL, crop_y = NULL, crop_w = NULL, crop_h = NULL WHERE id = ?1 AND image_key IS ?3")
+        .prepare("UPDATE items SET image_key = ?2, crop_x = NULL, crop_y = NULL, crop_w = NULL, crop_h = NULL, frame = 0 WHERE id = ?1 AND image_key IS ?3")
         .bind(id, imageKey, before),
       activityStatement(
         this.db,

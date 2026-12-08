@@ -293,6 +293,7 @@ export type ParsedLookUpdate = z.output<typeof lookUpdateSchema>;
 export const itemUpdateSchema = z.object({ ...itemFields, note: noteSchema });
 export const newItemInputSchema = itemUpdateSchema.extend({
   owned: z.boolean({ error: "所有かどうかは true か false で指定する" }).optional().default(false),
+  frame: z.boolean({ error: "枠だけかどうかは true か false で指定する" }).optional().default(false),
 }) satisfies z.ZodType<ItemInput, unknown>;
 
 export type ParsedItemUpdate = z.output<typeof itemUpdateSchema>;

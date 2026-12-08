@@ -55,6 +55,7 @@ export type ItemRow = {
   crop_h: number | null;
   owned: number;
   note: string | null;
+  frame: number;
 };
 
 // 揃った枠の数は「代用がある、手持ちのどれかで合わせる、またはお手本を所有している」枠を数える
@@ -95,7 +96,7 @@ const LOOK_ORDER = "ORDER BY l.created_at DESC, l.id";
 
 const ITEM_COLUMNS = [
   "id", "category", "subcategory", "brand", "name", "color", "size", "price",
-  "product_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "owned", "note",
+  "product_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "owned", "note", "frame",
 ] as const;
 const itemColumns = (alias: string, prefix: string) => ITEM_COLUMNS.map((c) => `${alias}.${c} AS ${prefix}${c}`).join(", ");
 
@@ -139,6 +140,7 @@ export function toItem(row: ItemRow): Item {
     crop,
     owned: row.owned === 1,
     note: row.note ?? null,
+    frame: row.frame === 1,
   };
 }
 

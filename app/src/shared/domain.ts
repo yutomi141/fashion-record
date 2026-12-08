@@ -139,6 +139,8 @@ export type Item = {
   owned: boolean;
   // サイズ感などのメモ（本人が書く）
   note: string | null;
+  // 「枠だけ」のアイテム（種類だけを選んで足した、写真の無い気になる）。アイテムの一覧や選ぶ画面には出ない
+  frame: boolean;
 };
 
 // 「服を並べた絵」を組み立てるのに使う、アイテムの一部の項目。brand は、あと1点のコーデで足りない服の名前に使う
@@ -264,6 +266,8 @@ export type ItemInput = {
   price?: number | null;
   productUrl?: string | null;
   owned?: boolean;
+  // 「枠だけ」として作る（作成のときだけ。コーデの「枠だけ足す」で使う）
+  frame?: boolean;
   // サイズ感などのメモ。更新で省くと今のメモのまま、null か空で消す
   note?: string | null;
 };

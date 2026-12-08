@@ -31,7 +31,7 @@ const OWNED_VALUE: Record<OwnershipFilter, number | null> = { all: null, owned: 
 export class ItemQueries {
   constructor(private readonly db: D1Database) {}
 
-  // 一覧。使っているコーデの件数は、枠をお手本と代用の 2 通りで (アイテム, コーデ) の組にし、
+  // 一覧（「枠だけ」のアイテムは出さない）。使っているコーデの件数は、枠をお手本と代用の 2 通りで (アイテム, コーデ) の組にし、
   // UNION で同じ組を 1 つにまとめてから数える。アイテムごとに問い合わせない
   async list(category: Category | null, ownership: OwnershipFilter): Promise<ItemSummary[]> {
     const { results } = await this.db
@@ -46,7 +46,7 @@ export class ItemQueries {
              SELECT substitute_item_id AS item_id, look_id FROM slots WHERE substitute_item_id IS NOT NULL
            ) GROUP BY item_id
          ) u ON u.item_id = it.id
-         WHERE (?1 IS NULL OR it.category = ?1) AND (?2 IS NULL OR it.owned = ?2)
+         WHERE it.frame = 0 AND (?1 IS NULL OR it.category = ?1) AND (?2 IS NULL OR it.owned = ?2)
          ORDER BY it.created_at DESC, it.id`,
       )
       .bind(category, OWNED_VALUE[ownership])
@@ -54,10 +54,10 @@ export class ItemQueries {
     return results.map((row) => ({ ...toItem(row), lookCount: row.look_count, ...toWearStats(row) }));
   }
 
-  // ブランド・名前の一部・種類・所有・画像の出どころで探す（AI のツール）。件数の合計と、上限までのアイテムを返す
+  // ブランド・名前の一部・種類・所有・画像の出どころで探す（AI のツール。「枠だけ」のアイテムは出さない）。件数の合計と、上限までのアイテムを返す
   async search({ brand, name, category, owned, imageSource = null, limit }: ItemSearch): Promise<{ total: number; items: ItemSearchHit[] }> {
     const where = `
-      WHERE (?1 IS NULL OR it.brand LIKE ?1 ESCAPE '\\') AND (?2 IS NULL OR it.name LIKE ?2 ESCAPE '\\')
+      WHERE it.frame = 0 AND (?1 IS NULL OR it.brand LIKE ?1 ESCAPE '\\') AND (?2 IS NULL OR it.name LIKE ?2 ESCAPE '\\')
         AND (?3 IS NULL OR it.category = ?3) AND (?4 IS NULL OR it.owned = ?4)
         AND (?6 IS NULL OR ${IMAGE_SOURCE_EXPR} = ?6)`;
     const params = [likePattern(brand), likePattern(name), category, owned === null ? null : owned ? 1 : 0, limit, imageSource];
@@ -81,10 +81,10 @@ export class ItemQueries {
     };
   }
 
-  // 同じ・似たアイテムの照合に使う、すべてのアイテムの種類・ブランド・名前・色（1 回の問い合わせ）。古い順
+  // 同じ・似たアイテムの照合に使う、すべてのアイテム（「枠だけ」を除く）の種類・ブランド・名前・色（1 回の問い合わせ）。古い順
   async matchTargets(): Promise<MatchTarget[]> {
     const { results } = await this.db
-      .prepare("SELECT id, category, brand, name, color FROM items ORDER BY created_at, id")
+      .prepare("SELECT id, category, brand, name, color FROM items WHERE frame = 0 ORDER BY created_at, id")
       .all<MatchTarget>();
     return results;
   }

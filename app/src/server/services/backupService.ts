@@ -27,7 +27,7 @@ import { ImageStore } from "./imageStore";
 
 // テーブルごとの列。書き出しと復元はこの列だけを扱う
 const COLUMNS: Record<BackupTable, readonly string[]> = {
-  items: ["id", "category", "subcategory", "brand", "name", "color", "size", "price", "product_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "owned", "created_at", "note"],
+  items: ["id", "category", "subcategory", "brand", "name", "color", "size", "price", "product_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "owned", "created_at", "note", "frame"],
   inbox: ["id", "image_key", "width", "height", "status", "version", "created_at", "merged_into", "discard_reason", "discard_note", "discard_suggested_at"],
   drafts: ["id", "inbox_id", "payload", "status", "edited_by_owner", "created_at", "updated_at"],
   looks: ["id", "title", "source_account", "source_url", "image_key", "crop_x", "crop_y", "crop_w", "crop_h", "draft_id", "created_at", "note"],
@@ -76,6 +76,8 @@ const ROW_SCHEMAS = {
     created_at: timestamp,
     // メモ（後から足した列）。無い前のファイルはメモ無し
     note: optText.default(null),
+    // 「枠だけ」の印（後から足した列）。無い前のファイルは、ふつうのアイテムとして戻す
+    frame: flag.default(0),
   }),
   // merged_into の無い前のファイルは、まとめていない未整理として戻す。破棄の提案の列（後から足した列）も、無ければ提案無し
   inbox: z.strictObject({

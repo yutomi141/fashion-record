@@ -89,6 +89,9 @@ function SlotRow({
         <span className="status own">代用</span>
       ) : anyOwned ? (
         <span className="status own">手持ち</span>
+      ) : item.frame ? (
+        // 「枠だけ」は種類の印なので、所有の切り替えは出さない（持っている服は「手持ちで代用する」か「入れ替える」）
+        <span className="status">枠だけ</span>
       ) : (
         <button type="button" className={`status ${item.owned ? "own" : ""} ${flip ? "flip" : ""}`} aria-pressed={item.owned} onClick={onToggle} disabled={busy}>
           {item.owned ? "所有" : "気になる"}
@@ -370,7 +373,7 @@ function AddItemPicker({
       const name = frameName.trim() || CATEGORY_LABEL[category];
       let itemId: string;
       try {
-        itemId = (await api.createItem({ category, name, owned: false })).id;
+        itemId = (await api.createItem({ category, name, owned: false, frame: true })).id;
       } finally {
         notifyDataChanged();
       }
