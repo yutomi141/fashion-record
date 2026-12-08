@@ -73,8 +73,10 @@ function sendImage(method: "POST" | "PUT", image: Blob, fields: Record<string, s
 const enc = encodeURIComponent;
 
 export const api = {
-  looks: (season: Season, filter: LookFilter, tag: string | null = null) => {
-    const query = new URLSearchParams({ season, filter });
+  // season が null なら四季すべて
+  looks: (season: Season | null, filter: LookFilter, tag: string | null = null) => {
+    const query = new URLSearchParams({ filter });
+    if (season) query.set("season", season);
     if (tag) query.set("tag", tag);
     return request<LooksResponse>(`/api/looks?${query.toString()}`);
   },

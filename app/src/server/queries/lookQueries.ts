@@ -378,6 +378,12 @@ export class LookQueries {
     return counts;
   }
 
+  // 季節をまたいだコーデの数（四季すべての一覧の見出しに出す）
+  async totalCount(): Promise<number> {
+    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM looks").first<{ n: number }>();
+    return row?.n ?? 0;
+  }
+
   async find(id: string): Promise<LookDetail | null> {
     const [lookResult, slotResult, wornResult, tagResult] = await this.db.batch([
       this.db.prepare(`${LOOK_SELECT} WHERE l.id = ?1 GROUP BY l.id`).bind(id),

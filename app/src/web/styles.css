@@ -499,6 +499,8 @@ img.cropped.contain { object-fit: contain; }
 .page-head .btn { margin-left: auto; }
 .page-head .btn + .btn { margin-left: -4px; }
 .cat-block { padding: 22px var(--pad) 0; }
+/* アイテムの一覧の見出しと絞り込み。流しても画面の上に残す（下の線で一覧と分ける） */
+.items-head { position: sticky; top: 0; z-index: 15; background: var(--ground); padding-bottom: 6px; box-shadow: 0 1px 0 var(--rule); }
 .cat-head { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; border-bottom: 1px solid var(--rule); padding: 4px 0 6px; }
 .cat-head h2 { font-size: 15px; font-weight: 700; }
 .cat-head em, .sub-head em { font-style: normal; font-size: 12px; color: var(--ink-3); font-weight: 400; }
@@ -637,26 +639,17 @@ img.cropped.contain { object-fit: contain; }
 
 /* ── 広い画面（PC）──
    900px 以上では、下のタブを左のサイドバーにし、内容を広げて並べる。狭い画面の見た目は変えない */
-.side-brand, nav.tabs .side-only, .detail-nav, .inbox-shot { display: none; }
+.detail-nav, .inbox-shot { display: none; }
 .sheet-aside, .wide-only { display: none; }
 /* 画像を画面に落としているあいだの案内 */
 .drop-overlay { position: fixed; inset: 12px; z-index: 80; display: grid; place-items: center; border: 2px dashed var(--indigo); border-radius: 20px; background: rgb(255 255 255 / 0.82); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); pointer-events: none; animation: pop-in 0.2s var(--ease-out); }
 .drop-overlay p { font-size: 18px; font-weight: 800; color: var(--indigo); }
 
 @media (min-width: 900px) {
-  :root { --side-w: 216px; }
-  #root { max-width: none; padding-left: var(--side-w); }
+  /* 上の帯（.wide-nav）の高さ。中身はその下から始める */
+  :root { --top-nav-h: 64px; }
+  #root { max-width: none; padding-top: var(--top-nav-h); }
   main { max-width: 1180px; margin: 0 auto; padding-bottom: 56px; }
-
-  /* サイドバー（下のタブと同じガラスの帯を、左に縦に置く） */
-  nav.tabs { top: 16px; bottom: 16px; left: 16px; right: auto; width: calc(var(--side-w) - 32px); max-width: none; margin: 0; }
-  nav.tabs .tabs-glass { flex-direction: column; align-items: stretch; gap: 2px; height: 100%; padding: 22px 12px 16px; border-radius: 22px; }
-  nav.tabs .side-brand { display: block; padding: 0 12px 18px; font-size: 18px; font-weight: 800; }
-  nav.tabs a { flex: 0 0 auto; padding: 9px 12px; border-radius: 12px; text-align: left; font-size: 14px; transition: color 0.2s, background-color 0.2s; }
-  nav.tabs a[aria-current="page"] { background: rgb(255 255 255 / 0.75); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06); }
-  nav.tabs a .badge { display: inline; margin-left: 8px; }
-  nav.tabs .add { order: 1; align-self: flex-start; margin: 14px 0 0 6px; }
-  nav.tabs .side-only { display: block; order: 2; margin-top: auto; font-size: 13px; color: var(--ink-3); }
 
   /* 設定はサイドバーから開くので、見出しの右上には出さない */
   .season-head .head-link { display: none; }
@@ -668,7 +661,8 @@ img.cropped.contain { object-fit: contain; }
   .season-head { --season-art-h: 232px; }
   .looks { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 30px 18px; }
   .closet { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 20px 14px; }
-  .select-bar { left: calc(var(--side-w) + 24px); right: 24px; max-width: 560px; }
+  .items-head { top: var(--top-nav-h); }
+  .select-bar { left: 24px; right: 24px; max-width: 560px; }
 
   /* シートは画面の中央に出す */
   .sheet { top: 50%; bottom: auto; width: min(620px, calc(100vw - 48px)); max-width: none; max-height: 88dvh; border-radius: 18px; padding: 24px 28px 26px; opacity: 0; pointer-events: none; transform: translate(-50%, -47%) scale(0.98); transition: opacity 0.16s, transform 0.16s; box-shadow: 0 24px 64px rgb(20 24 32 / 0.2); }
@@ -682,7 +676,7 @@ img.cropped.contain { object-fit: contain; }
   /* 未整理: 左に元の画像を大きく、右に状態・登録案・操作を並べる */
   .inbox-item { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); column-gap: 32px; align-items: start; margin-top: 36px; }
   .inbox-item > * { grid-column: 2; }
-  .inbox-item > .inbox-shot { display: block; grid-column: 1; grid-row: 1 / span 30; position: sticky; top: 20px; }
+  .inbox-item > .inbox-shot { display: block; grid-column: 1; grid-row: 1 / span 30; position: sticky; top: calc(var(--top-nav-h) + 20px); }
   .waiting { grid-template-columns: minmax(0, 1fr); }
   .waiting > img, .waiting > .no-image, .info-shot > img, .info-shot > .no-image { display: none; }
   .shot-column { display: grid; gap: 10px; }
@@ -699,7 +693,7 @@ img.cropped.contain { object-fit: contain; }
   .detail-nav { display: flex; grid-column: 1 / -1; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 13px; }
   .detail-nav-pair { display: flex; gap: 18px; }
   .detail-nav button:disabled { color: var(--ink-3); opacity: 0.5; cursor: default; }
-  .detail-photo { position: sticky; top: 24px; }
+  .detail-photo { position: sticky; top: calc(var(--top-nav-h) + 24px); }
   .detail-photo .look-photo { border-radius: var(--photo-radius); }
   .detail-photo .back { display: none; }
   .detail-body { padding: 0; }
@@ -710,8 +704,31 @@ img.cropped.contain { object-fit: contain; }
   .look-card .look-photo { transition: transform 0.22s var(--ease-out), box-shadow 0.22s; }
   .look-card:hover .look-photo { transform: translateY(-3px); box-shadow: 0 10px 24px rgb(20 24 32 / 0.12); }
   .closet button:hover .thumb { transform: translateY(-2px); }
-  nav.tabs a:hover { color: var(--ink); }
+  .wide-links a:hover, .wide-settings:hover { color: var(--ink); }
   .btn:hover:not(:disabled) { filter: brightness(0.97); }
   .card-wear:hover:not(:disabled) { transform: scale(1.06); }
   .link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+}
+
+/* ── 広い画面の並び: 上の帯 ──
+   名前・画面・追加・設定を 1 行に並べ、季節の絵の上に半透明で重ねる（狭い画面の下のタブとは別の部品） */
+@media (min-width: 900px) {
+  /* 季節の絵は、画面の端から端へ広げる（中身は中央に置かれるので、その分だけ両脇へ出す） */
+  .season-art { left: calc((100% - 100vw) / 2); right: calc((100% - 100vw) / 2); }
+  /* 帯の後ろまで絵を伸ばし、名前は帯に出すので見出しからは消す */
+  .season-head { margin-top: calc(-1 * var(--top-nav-h)); padding-top: calc(var(--top-nav-h) + 20px); --season-art-h: 296px; }
+  .season-head .book { visibility: hidden; }
+  .wide-nav { position: fixed; z-index: 20; top: 0; left: 0; right: 0; height: var(--top-nav-h); display: flex; align-items: center; gap: 36px; padding: 0 max(32px, calc((100vw - 1180px) / 2 + 24px)); background: rgb(255 255 255 / 0.72); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4); box-shadow: 0 1px 0 rgb(0 0 0 / 0.06); }
+  .wide-brand { font-size: 20px; font-weight: 800; letter-spacing: 0.02em; }
+  .wide-links { display: flex; gap: 26px; }
+  .wide-links a { position: relative; color: var(--ink-2); font-weight: 700; font-size: 15px; transition: color 0.2s; }
+  .wide-links a[aria-current="page"] { color: var(--ink); }
+  /* 選んでいる画面は、下に紺の線を引く */
+  .wide-links a[aria-current="page"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 2px; border-radius: 2px; background: var(--indigo); }
+  .wide-links .badge { margin-left: 6px; font-size: 11px; color: var(--indigo); }
+  .wide-add { margin-left: auto; padding: 9px 18px; border-radius: 99px; background: var(--indigo); color: var(--on-indigo); font-weight: 700; font-size: 14px; box-shadow: 0 4px 14px rgb(40 52 110 / 0.25); transition: transform 0.2s var(--ease-out), box-shadow 0.2s; }
+  .wide-add:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgb(40 52 110 / 0.3); }
+  .wide-add:active { transform: scale(0.96); }
+  .wide-settings { font-size: 13px; color: var(--ink-3); }
+  .wide-settings[aria-current="page"] { color: var(--ink); font-weight: 700; }
 }

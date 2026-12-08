@@ -179,6 +179,8 @@ export function Items() {
 
   return (
     <>
+      {/* 見出しと絞り込みは、流しても上に残す（styles.css の .items-head） */}
+      <div className="items-head">
       <header className="page-head">
         <h1>アイテム</h1>
         {data ? (
@@ -207,6 +209,7 @@ export function Items() {
           options={OWNERSHIP_FILTERS.map((key) => ({ value: key, label: OWNERSHIP_FILTER_LABEL[key] }))}
         />
         {all.length > 0 ? <SearchBox value={query} onChange={setQuery} label="アイテムを探す" placeholder="探す" className="items-search" /> : null}
+      </div>
       </div>
       <StatusMessage loading={loading && !data} error={error} onRetry={reload} />
       {data && all.length === 0 ? <p className="empty">アイテムはまだ無い。「＋ 追加」から登録する</p> : null}

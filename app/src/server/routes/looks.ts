@@ -27,15 +27,15 @@ const LOOK_TEXT_SEARCH_LIMIT = 50;
 // コーデの API（/api/looks）
 export const lookRoutes = new Hono<{ Bindings: Env }>();
 
-// 一覧。季節・揃い具合・タグで絞り込む。季節ごとの件数は、絞り込みに関係なく全件で数える。
+// 一覧。季節（省くと四季すべて）・揃い具合・タグで絞り込む。季節ごとの件数は、絞り込みに関係なく全件で数える。
 // tags は、その季節のコーデに付いているタグと件数（揃い具合・タグの絞り込みには左右されない）
 lookRoutes.get("/", async (c) => {
   const season = parseQuery(c.req.query("season"), SEASONS, "季節の指定が正しくない");
   const filter = parseQuery(c.req.query("filter"), LOOK_FILTERS, "絞り込みの指定が正しくない") ?? "all";
   const tag = parseTagQuery(c.req.query("tag"));
   const queries = new LookQueries(c.env.DB);
-  const [looks, counts, tags] = await Promise.all([queries.list(season, filter, tag), queries.seasonCounts(), queries.tagCounts(season)]);
-  return c.json({ looks, counts, tags } satisfies LooksResponse);
+  const [looks, counts, total, tags] = await Promise.all([queries.list(season, filter, tag), queries.seasonCounts(), queries.totalCount(), queries.tagCounts(season)]);
+  return c.json({ looks, counts, total, tags } satisfies LooksResponse);
 });
 
 // 季節をまたいで言葉で探す（q: 1〜40 文字）。名前・タグ・メモ・アイテムのブランド・名前・色に合うコーデを、新しい順に上限まで。

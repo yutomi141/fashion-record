@@ -17,7 +17,12 @@ import { currentSeason } from "../lib/season";
 // 一覧の状態（季節・絞り込み・タグ・検索の言葉・流した位置）。コーデを開いて戻ったときに戻す。
 // 画面を移ると一覧は作り直されるので、タブを閉じるまでの間だけ端末に残す
 const LIST_STATE_KEY = "fukulog.homeList";
-type ListState = { season: Season; filter: LookFilter; tag: string | null; query: string; sort: LookSort; scrollY: number };
+// 一覧で選ぶ季節。all は四季すべて（季節の切り替えの右端の「四季」）
+type SeasonView = Season | "all";
+const SEASON_VIEWS: readonly SeasonView[] = [...SEASONS, "all"];
+const SEASON_VIEW_LABEL: Record<SeasonView, string> = { ...SEASON_LABEL, all: "四季" };
+
+type ListState = { season: SeasonView; filter: LookFilter; tag: string | null; query: string; sort: LookSort; scrollY: number };
 
 // コーデの検索の言葉の上限（サーバーと同じ）と、打ち終わるのを待つ時間
 const SEARCH_QUERY_MAX = 40;
@@ -32,7 +37,7 @@ function loadListState(): ListState {
     if (!raw || typeof raw !== "object") return fallback;
     const saved = raw as Partial<Record<keyof ListState, unknown>>;
     return {
-      season: SEASONS.find((s) => s === saved.season) ?? fallback.season,
+      season: SEASON_VIEWS.find((s) => s === saved.season) ?? fallback.season,
       filter: LOOK_FILTERS.find((f) => f === saved.filter) ?? fallback.filter,
       tag: typeof saved.tag === "string" ? saved.tag : null,
       query: typeof saved.query === "string" ? saved.query.slice(0, SEARCH_QUERY_MAX) : "",
@@ -80,7 +85,8 @@ function missingPiece(look: LookSummary): string | null {
 }
 
 // 見出しの季節の絵（public/seasons）。今の季節の絵だけ先に読み、ほかは開いたあとに読んでおく
-const seasonArtUrl = (season: Season): string => `/seasons/${season}.webp`;
+// 四季すべてのときは、今の季節の絵を出す
+const seasonArtUrl = (season: SeasonView): string => `/seasons/${season === "all" ? currentSeason() : season}.webp`;
 
 const SEASON_ART_PRELOAD_DELAY_MS = 1500;
 
@@ -179,7 +185,7 @@ function SearchResults({ query, result, sort }: { query: string; result: Loaded<
 export function Home() {
   // 開いたときに、前に見ていた一覧の状態を戻す
   const [initial] = useState(loadListState);
-  const [season, setSeason] = useState<Season>(initial.season);
+  const [season, setSeason] = useState<SeasonView>(initial.season);
   const [filter, setFilter] = useState<LookFilter>(initial.filter);
   // タグの絞り込み。同じタグをもう一度押すと解除する
   const [tag, setTag] = useState<string | null>(initial.tag);
@@ -195,7 +201,7 @@ export function Home() {
   usePreloadSeasonArt();
   // 絞り込みはサーバーで行う
   const listKey = `${season}:${filter}:${tag ?? ""}`;
-  const { data, error, loading, reload } = useLoad(() => api.looks(season, filter, tag), `${listKey}:${version}`, `looks:${listKey}`);
+  const { data, error, loading, reload } = useLoad(() => api.looks(season === "all" ? null : season, filter, tag), `${listKey}:${version}`, `looks:${listKey}`);
   // 検索はサーバーで行う（打ち終わるのを待ってから送る）
   const search = useLoad(() => (searchQuery ? api.searchLooks(searchQuery) : Promise.resolve(null)), `search:${searchQuery}:${version}`, `search:${searchQuery}`);
 
@@ -234,7 +240,9 @@ export function Home() {
     return () => cancelAnimationFrame(frame);
   }, [listReady]);
 
-  const changeSeason = (s: Season) => {
+  // 季節ごとの数。四季すべては、季節をまたいだ数（重ならないよう数える）
+  const seasonCount = (s: SeasonView): number => (!data ? 0 : s === "all" ? data.total : data.counts[s]);
+  const changeSeason = (s: SeasonView) => {
     setSeason(s);
     setFilter(DEFAULT_LOOK_FILTER);
     setTag(null);
@@ -256,7 +264,7 @@ export function Home() {
         {/* 季節の絵。下の端は波の形に切る。季節を替えるたびに key で入れ替えて、ふわっと出す */}
         <div className="season-art" aria-hidden="true">
           <div className="season-art-clip">
-            <img key={season} src={seasonArtUrl(season)} alt="" decoding="async" />
+            <img key={seasonArtUrl(season)} src={seasonArtUrl(season)} alt="" decoding="async" />
           </div>
         </div>
         <div className="head-line">
@@ -266,8 +274,8 @@ export function Home() {
           </a>
         </div>
         <div className="season-big">
-          <span className="kanji">{SEASON_LABEL[season]}</span>
-          <span className="count">{data ? `${data.counts[season]}コーデ` : ""}</span>
+          <span className="kanji">{SEASON_VIEW_LABEL[season]}</span>
+          <span className="count">{data ? `${seasonCount(season)}コーデ` : ""}</span>
         </div>
       </header>
       {/* 選んでいる季節をもう一度押しても、絞り込みを最初の状態に戻す（切り替えの部品は同じ値では知らせないため、押したことを外で拾う） */}
@@ -287,12 +295,12 @@ export function Home() {
         highlightClassName="bg-[var(--ground)] shadow-sm"
         value={season}
         onValueChange={changeSeason}
-        options={SEASONS.map((s) => ({
+        options={SEASON_VIEWS.map((s) => ({
           value: s,
           label: (
             <>
-              {SEASON_LABEL[s]}
-              <small>{data?.counts[s] ?? ""}</small>
+              {SEASON_VIEW_LABEL[s]}
+              <small>{data ? seasonCount(s) : ""}</small>
             </>
           ),
         }))}
@@ -359,13 +367,13 @@ export function Home() {
       ) : null}
       {data && looks.length === 0 && !loading ? (
         <p className="empty">
-          {data.counts[season] === 0
-            ? `${SEASON_LABEL[season]}のコーデはまだ無い。下の「＋」から追加する`
+          {seasonCount(season) === 0
+            ? `${season === "all" ? "" : `${SEASON_LABEL[season]}の`}コーデはまだ無い。「＋」から追加する`
             : filter !== "all" && tag === null
-              ? `${SEASON_LABEL[season]}の「${LOOK_FILTER_LABEL[filter]}」のコーデはまだ無い`
+              ? `${SEASON_VIEW_LABEL[season]}の「${LOOK_FILTER_LABEL[filter]}」のコーデはまだ無い`
               : "この条件のコーデは無い"}
           {/* 最初の絞り込みで何も出ないときに、行き止まりにしない */}
-          {data.counts[season] > 0 && filter !== "all" ? (
+          {seasonCount(season) > 0 && filter !== "all" ? (
             <button type="button" className="link empty-action" onClick={() => setFilter("all")}>
               すべてのコーデを見る
             </button>

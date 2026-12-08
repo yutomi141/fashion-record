@@ -97,28 +97,50 @@ export function App() {
         {route.page === "settings" ? <Settings /> : null}
       </main>
       {/* 設定はめったに開かないのでタブに置かず、コーデの一覧の右上から開く。「＋」は親指で押しやすい右端に置く */}
-      <nav className="tabs">
-        <GlassCard className="tabs-glass" tint={TAB_GLASS_TINT} blur={TAB_GLASS_BLUR}>
-          {/* 広い画面のサイドバーだけに出す名前と設定 */}
-          <span className="side-brand">ふくログ</span>
-          <a href="#/" aria-current={onHome ? "page" : undefined}>
-            コーデ
+      {wide ? (
+        // 広い画面（PC）の並び。ガラスの帯は使わず、ページの地に文字で置く（狭い画面の下のタブとは別に作る）
+        <nav className="wide-nav" aria-label="画面">
+          <a className="wide-brand" href="#/">
+            ふくログ
           </a>
-          <a href="#/items" aria-current={route.page === "items" ? "page" : undefined}>
-            アイテム
-          </a>
-          <a href="#/inbox" aria-current={route.page === "inbox" ? "page" : undefined}>
-            未整理
-            {pending > 0 ? <small className="badge">{pending}</small> : null}
-          </a>
-          <a className="side-only" href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>
+          <div className="wide-links">
+            <a href="#/" aria-current={onHome ? "page" : undefined}>
+              コーデ
+            </a>
+            <a href="#/items" aria-current={route.page === "items" ? "page" : undefined}>
+              アイテム
+            </a>
+            <a href="#/inbox" aria-current={route.page === "inbox" ? "page" : undefined}>
+              未整理
+              {pending > 0 ? <small className="badge">{pending}</small> : null}
+            </a>
+          </div>
+          <button type="button" className="wide-add" onClick={() => setAdd("menu")}>
+            ＋ 追加
+          </button>
+          <a className="wide-settings" href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>
             設定
           </a>
-          <GlassButton material="tinted" className="add bg-[var(--indigo)] text-[var(--on-indigo)]" aria-label="追加" onClick={() => setAdd("menu")}>
-            ＋
-          </GlassButton>
-        </GlassCard>
-      </nav>
+        </nav>
+      ) : (
+        <nav className="tabs">
+          <GlassCard className="tabs-glass" tint={TAB_GLASS_TINT} blur={TAB_GLASS_BLUR}>
+            <a href="#/" aria-current={onHome ? "page" : undefined}>
+              コーデ
+            </a>
+            <a href="#/items" aria-current={route.page === "items" ? "page" : undefined}>
+              アイテム
+            </a>
+            <a href="#/inbox" aria-current={route.page === "inbox" ? "page" : undefined}>
+              未整理
+              {pending > 0 ? <small className="badge">{pending}</small> : null}
+            </a>
+            <GlassButton material="tinted" className="add bg-[var(--indigo)] text-[var(--on-indigo)]" aria-label="追加" onClick={() => setAdd("menu")}>
+              ＋
+            </GlassButton>
+          </GlassCard>
+        </nav>
+      )}
 
       <Sheet open={add !== "none"} onClose={closeAdd} label="追加">
         {add === "menu" ? (

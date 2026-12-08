@@ -224,7 +224,8 @@ export type InboxEntry = {
 // タグと、そのタグが付いているコーデの件数。tag は最初に入力された表記
 export type TagCount = { tag: string; count: number };
 // tags は、その季節のコーデに付いているタグ（揃い具合・タグの絞り込みには左右されない）
-export type LooksResponse = { looks: LookSummary[]; counts: Record<Season, number>; tags: TagCount[] };
+// total は、季節をまたいだコーデの数（いくつの季節に入っていても 1 つと数える）
+export type LooksResponse = { looks: LookSummary[]; counts: Record<Season, number>; total: number; tags: TagCount[] };
 // すでに使っているタグ（入力の候補）。件数の多い順
 export type TagsResponse = { tags: TagCount[] };
 export type ApiError = { error: string };
