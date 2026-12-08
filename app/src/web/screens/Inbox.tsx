@@ -21,6 +21,7 @@ import { Sheet } from "../components/Sheet";
 import { ItemThumb, StatusMessage, itemPlain, itemSpec } from "../components/parts";
 import { api, errorText } from "../lib/api";
 import { type ItemsById, type KnownItem, itemsById } from "../lib/draftItems";
+import { useDroppedFiles } from "../lib/dropFiles";
 import { notifyDataChanged, showToast, useDataVersion, useLoad, useRefreshOnReturn } from "../lib/hooks";
 import { uploadToInbox } from "../lib/inboxUpload";
 import { currentSeason } from "../lib/season";
@@ -447,6 +448,16 @@ function confirmedMessage(draft: Draft, result: ConfirmDraftResponse): string {
   return `アイテムを ${total} 点登録した（${result.reused} 点は登録済みの同じ商品を使った）`;
 }
 
+// 未整理の元の画像（と、同じ投稿のもう 1 枚）を大きく並べる。広い画面で、登録案の横に置く
+function ShotColumn({ entry }: { entry: InboxEntry }) {
+  return (
+    <div className="shot-column">
+      {entry.imageUrl ? <img src={entry.imageUrl} alt="元のスクショ" loading="lazy" /> : <div className="no-image">画像なし</div>}
+      {entry.infoShots.map((shot) => (shot.imageUrl ? <img key={shot.id} src={shot.imageUrl} alt="同じ投稿のもう 1 枚" loading="lazy" /> : null))}
+    </div>
+  );
+}
+
 export function Inbox({ onChanged }: { onChanged: () => void }) {
   const version = useDataVersion();
   const { data, error, loading, reload } = useLoad(() => api.inbox(), "inbox");
@@ -475,12 +486,24 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
     onChanged();
   }, RETURN_RELOAD_MIN_MS);
 
-  // 写真を未整理に入れる（選んだ写真・貼り付けた画像で共通）。1 枚ずつ順に送り、1 枚が失敗しても残りは続ける
+  // 写真を未整理に入れる（選んだ写真・貼り付けた画像・画面に落とした画像で共通）。1 枚ずつ順に送り、1 枚が失敗しても残りは続ける。
+  // 送っている途中に足された写真は、待たせて続けて送る
+  const waitingFilesRef = useRef<File[]>([]);
   async function addFiles(files: File[]) {
-    if (files.length === 0 || uploadingRef.current) return;
+    if (files.length === 0) return;
+    waitingFilesRef.current = [...waitingFilesRef.current, ...files];
+    if (uploadingRef.current) return;
     uploadingRef.current = true;
+    let done = 0;
+    const failures: string[] = [];
     try {
-      const { done, failures } = await uploadToInbox(files, setProgress);
+      while (waitingFilesRef.current.length > 0) {
+        const batch = waitingFilesRef.current;
+        waitingFilesRef.current = [];
+        const result = await uploadToInbox(batch, setProgress);
+        done += result.done;
+        failures.push(...result.failures);
+      }
       setNotice([`${done} 枚を未整理に入れた`, ...failures]);
       refresh();
     } finally {
@@ -489,6 +512,8 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
   }
   const addFilesRef = useRef(addFiles);
   addFilesRef.current = addFiles;
+  // 画面に落とした画像（App の useGlobalImageDrop が預ける）
+  useDroppedFiles((files) => void addFilesRef.current(files));
 
   async function onFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = [...(event.target.files ?? [])];
@@ -646,6 +671,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
       </header>
       <p className="page-note">
         スクショや服の写真を入れておく場所。
+        <span className="wide-only">画像は、画面のどこへ落としても入れられる。</span>
       </p>
       {data ? (
         <p className="page-note counts">{COUNTED.map((status) => `${INBOX_STATUS_LABEL[status]} ${counts[status]}`).join("・")}</p>
@@ -698,6 +724,10 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
         const discarding = acting?.key === entry.id;
         return (
           <section className="inbox-item" key={entry.id}>
+            {/* 広い画面だけ、左に元の画像を大きく出す（狭い画面では、登録案の中の小さな画像で見る） */}
+            <div className="inbox-shot">
+              <ShotColumn entry={entry} />
+            </div>
             <div className={`inbox-state ${entry.status === "drafted" ? "ready" : ""}`}>{INBOX_STATUS_LABEL[entry.status]}</div>
             {entry.discardSuggestion ? (
               <div className="suggest-banner">
@@ -777,7 +807,7 @@ export function Inbox({ onChanged }: { onChanged: () => void }) {
         </div>
       ) : null}
 
-      <Sheet open={sheetEntry !== undefined} onClose={closeSheet} label="登録案">
+      <Sheet open={sheetEntry !== undefined} onClose={closeSheet} label="登録案" aside={sheetEntry ? <ShotColumn entry={sheetEntry} /> : undefined}>
         {sheetEntry ? (
           <DraftForm
             key={editing.kind === "edit" ? editing.draftId : `new-${sheetEntry.id}`}

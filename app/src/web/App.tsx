@@ -5,7 +5,9 @@ import { GlassToaster, toast as glassToast } from "./components/liquid-glass/gla
 import { PhotoToInbox } from "./components/PhotoToInbox";
 import { Sheet } from "./components/Sheet";
 import { api } from "./lib/api";
+import { useGlobalImageDrop } from "./lib/dropFiles";
 import { TOAST_MS, useDataVersion, useLoad, useRoute, useToastListener } from "./lib/hooks";
+import { WIDE_QUERY, useMediaQuery } from "./lib/media";
 import { currentSeason } from "./lib/season";
 import { Home } from "./screens/Home";
 import { Inbox } from "./screens/Inbox";
@@ -22,6 +24,8 @@ const TAB_GLASS_TINT = 0.7;
 const TAB_GLASS_BLUR = 6;
 // 知らせ（トースト）の置き場所: 浮いた下のタブ（高さ 58px・下から最大 12px）の少し上。端末のホームバーの分は部品が足す
 const TOAST_OFFSET_PX = 82;
+// 広い画面（PC）では下のタブが左のサイドバーになるので、知らせは画面の下の端近くに出す
+const TOAST_OFFSET_WIDE_PX = 24;
 // 下のタブのガラスは、後ろの画面の写しを持っていて、流したとき（scroll）にしか撮り直さない。
 // 画面を移ったときや読み込みが終わったときに古い写しが残らないよう、移ってからこの時刻（ms）に撮り直させる
 const TAB_GLASS_REFRESH_MS = [0, 400, 1200];
@@ -68,6 +72,9 @@ export function App() {
   const inbox = useLoad(() => api.inbox(), `tabs:${version}`);
   const pending = inbox.data?.inbox.filter((entry) => entry.status !== "registered").length ?? 0;
   const onHome = route.page === "home" || route.page === "look";
+  const wide = useMediaQuery(WIDE_QUERY);
+  // 画像を画面に落とすと、未整理へ移って入れる（PC 向け）
+  const dragging = useGlobalImageDrop();
 
   // 画面を移ったら、開いていた追加のシートを閉じる
   useEffect(() => setAdd("none"), [route]);
@@ -92,6 +99,8 @@ export function App() {
       {/* 設定はめったに開かないのでタブに置かず、コーデの一覧の右上から開く。「＋」は親指で押しやすい右端に置く */}
       <nav className="tabs">
         <GlassCard className="tabs-glass" tint={TAB_GLASS_TINT} blur={TAB_GLASS_BLUR}>
+          {/* 広い画面のサイドバーだけに出す名前と設定 */}
+          <span className="side-brand">ふくログ</span>
           <a href="#/" aria-current={onHome ? "page" : undefined}>
             コーデ
           </a>
@@ -101,6 +110,9 @@ export function App() {
           <a href="#/inbox" aria-current={route.page === "inbox" ? "page" : undefined}>
             未整理
             {pending > 0 ? <small className="badge">{pending}</small> : null}
+          </a>
+          <a className="side-only" href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>
+            設定
           </a>
           <GlassButton material="tinted" className="add bg-[var(--indigo)] text-[var(--on-indigo)]" aria-label="追加" onClick={() => setAdd("menu")}>
             ＋
@@ -145,8 +157,14 @@ export function App() {
         ) : null}
       </Sheet>
 
+      {dragging ? (
+        <div className="drop-overlay" aria-hidden="true">
+          <p>ここに落とすと未整理に入れる</p>
+        </div>
+      ) : null}
+
       {/* 知らせが来たときに画面全体が寄る動き（gather）は止める。毎回の知らせで画面が歪むのは落ち着かないため */}
-      <GlassToaster side="bottom" align="center" gather={false} offset={TOAST_OFFSET_PX} maxVisible={2} labels={{ less: "たたむ", clear: "すべて消す" }} aria-label="知らせ" className="toast-region" />
+      <GlassToaster side="bottom" align="center" gather={false} offset={wide ? TOAST_OFFSET_WIDE_PX : TOAST_OFFSET_PX} maxVisible={2} labels={{ less: "たたむ", clear: "すべて消す" }} aria-label="知らせ" className="toast-region" />
     </>
   );
 }

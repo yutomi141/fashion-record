@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useRef } from "react";
 
-// 下から出るシート。open のあいだだけ中身を描き、幕を押すか Esc で閉じる
-export function Sheet({ open, onClose, children, label }: { open: boolean; onClose: () => void; children: ReactNode; label: string }) {
+// 下から出るシート。open のあいだだけ中身を描き、幕を押すか Esc で閉じる。
+// 広い画面（PC）では画面の中央に出す。aside を渡すと、その左に並べて出す（登録案の元の画像など。狭い画面では出さない）
+export function Sheet({ open, onClose, children, label, aside }: { open: boolean; onClose: () => void; children: ReactNode; label: string; aside?: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -19,8 +20,15 @@ export function Sheet({ open, onClose, children, label }: { open: boolean; onClo
   return (
     <>
       <div className={`scrim ${open ? "open" : ""}`} onClick={onClose} />
-      <aside ref={ref} className={`sheet ${open ? "open" : ""}`} aria-hidden={!open} aria-label={label} role="dialog">
-        {open ? children : null}
+      <aside ref={ref} className={`sheet ${open ? "open" : ""} ${aside ? "with-aside" : ""}`} aria-hidden={!open} aria-label={label} role="dialog">
+        {open && aside ? (
+          <div className="sheet-split">
+            <div className="sheet-aside">{aside}</div>
+            <div className="sheet-main">{children}</div>
+          </div>
+        ) : open ? (
+          children
+        ) : null}
       </aside>
     </>
   );

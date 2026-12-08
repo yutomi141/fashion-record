@@ -930,11 +930,26 @@ function useSwipeBetweenLooks(id: string, page: RefObject<HTMLDivElement | null>
       // 履歴を積まない（戻るで一覧へ戻れるように）
       location.replace(`#/look/${encodeURIComponent(target)}`);
     };
+    // PC では ← → キーで移る（入力中・シートを開いているとき・修飾キー付きは除く）
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest(SWIPE_IGNORE)) return;
+      if (document.querySelector(".sheet.open")) return;
+      const direction = event.key === "ArrowRight" ? "next" : "prev";
+      const target = neighborIds(readLookOrder(), id)[direction];
+      if (!target) return;
+      event.preventDefault();
+      arrivedFrom = direction;
+      location.replace(`#/look/${encodeURIComponent(target)}`);
+    };
+    window.addEventListener("keydown", onKey);
     window.addEventListener("touchstart", onStart, { passive: true });
     window.addEventListener("touchmove", onMove, { passive: true });
     window.addEventListener("touchend", onEnd, { passive: true });
     window.addEventListener("touchcancel", onEnd, { passive: true });
     return () => {
+      window.removeEventListener("keydown", onKey);
       window.removeEventListener("touchstart", onStart);
       window.removeEventListener("touchmove", onMove);
       window.removeEventListener("touchend", onEnd);
@@ -976,8 +991,29 @@ export function LookDetail({ id }: { id: string }) {
     );
   }
   const enterClass = entered?.id === id ? `enter-${entered.from}` : "";
+  const neighbors = neighborIds(readLookOrder(), id);
+  const go = (direction: "prev" | "next") => {
+    const target = neighbors[direction];
+    if (!target) return;
+    arrivedFrom = direction;
+    location.replace(`#/look/${encodeURIComponent(target)}`);
+  };
   return (
     <div ref={page} className={`detail-page ${enterClass}`} key={look.id}>
+      {/* 広い画面だけに出す上の並び。一覧へ戻る・前後のコーデ（← → キーでも移れる） */}
+      <nav className="detail-nav" aria-label="コーデの移動">
+        <a className="link" href="#/">
+          ← 一覧へ戻る
+        </a>
+        <span className="detail-nav-pair">
+          <button type="button" className="link" onClick={() => go("prev")} disabled={!neighbors.prev} title="前のコーデ（←）">
+            ‹ 前
+          </button>
+          <button type="button" className="link" onClick={() => go("next")} disabled={!neighbors.next} title="次のコーデ（→）">
+            次 ›
+          </button>
+        </span>
+      </nav>
       <LookBody key={look.id} look={look} />
     </div>
   );
