@@ -7,7 +7,7 @@ import { mergeSameShape, notifyDataChanged, showToast, useBusy, usePersistentFor
 import { resizeImage } from "../lib/resizeImage";
 
 // アクセサリーの細目の候補（任意の文字も入れられる）
-const SUBCATEGORY_HINTS = ["ネックレス", "指輪", "ブレスレット", "ピアス", "ベルト", "帽子", "時計", "メガネ"];
+const SUBCATEGORY_HINTS = ["ネックレス", "指輪", "ブレスレット", "ピアス", "ベルト", "帽子", "時計", "メガネ", "マフラー", "ストール", "手袋"];
 
 export type ItemFormMode = { kind: "create"; category?: Category; owned?: boolean } | { kind: "edit"; item: Item };
 
