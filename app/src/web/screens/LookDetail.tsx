@@ -308,6 +308,7 @@ function CheckFilters<T extends string>({
 }
 
 // 登録済みのアイテムを、お手本としてコーデに足す。種類ごとに分けて、所有 → 気になるの順に並べる。
+// 持っていない服は「枠だけ足す」で、種類だけの「気になる」アイテムを作って足せる（揃った数に入らない）。
 // すでにお手本か代用として入っているアイテムは出さない。一覧に無い服は「服を登録して足す」から登録してそのまま足す
 function AddItemPicker({
   look,
@@ -344,6 +345,29 @@ function AddItemPicker({
     items: others.filter((item) => item.category === category).sort((a, b) => Number(b.owned) - Number(a.owned)),
   })).filter((group) => group.items.length > 0);
   const full = look.slots.length >= LIMITS.itemsPerLook;
+  // 枠だけ足す: 種類を選ぶだけで、写真の無い「気になる」アイテムを作って足す（名前は任意。空なら種類の名前）
+  const [frameOpen, setFrameOpen] = useState(false);
+  const [frameName, setFrameName] = useState("");
+
+  const addFrame = (category: Category) =>
+    run(async () => {
+      const name = frameName.trim() || CATEGORY_LABEL[category];
+      let itemId: string;
+      try {
+        itemId = (await api.createItem({ category, name, owned: false })).id;
+      } finally {
+        notifyDataChanged();
+      }
+      try {
+        await api.addLookItem(look.id, itemId);
+      } catch (e) {
+        throw new Error(`「${name}」は気になるとして登録した。コーデには足せなかった（${errorText(e, "通信に失敗した")}）`);
+      } finally {
+        notifyDataChanged();
+      }
+      showToast(`「${name}」を枠だけ足した`);
+      onDone();
+    });
 
   const pick = (item: ItemSummary) =>
     run(async () => {
@@ -366,6 +390,32 @@ function AddItemPicker({
         </p>
       ) : null}
       {full ? <p className="field-note">アイテムは {LIMITS.itemsPerLook} 点までなので、これ以上は足せない。</p> : null}
+      {full ? null : frameOpen ? (
+        <div className="frame-add">
+          <div className="section-label">枠だけ足す</div>
+          <p className="field-note">持っていない服を、写真なしの「気になる」として足す。種類を押すとすぐ足す。</p>
+          <input
+            type="text"
+            className="frame-name"
+            value={frameName}
+            onChange={(event) => setFrameName(event.target.value)}
+            maxLength={LIMITS.name}
+            placeholder="名前（任意）例：黒のワイドパンツ"
+            aria-label="枠の名前（任意）"
+          />
+          <div className="frame-categories">
+            {CATEGORIES.map((category) => (
+              <button type="button" key={category} className="btn small" onClick={() => addFrame(category)} disabled={busy}>
+                {CATEGORY_LABEL[category]}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="link frame-open" onClick={() => setFrameOpen(true)} disabled={busy}>
+          ＋ 枠だけ足す（種類を選ぶだけ）
+        </button>
+      )}
       {candidates.data && addable.length > 0 ? (
         <>
           <SearchBox value={query} onChange={setQuery} label="足す服を探す" placeholder="ブランド・名前・色で探す" className="in-sheet" />

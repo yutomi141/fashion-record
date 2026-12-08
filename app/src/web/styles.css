@@ -143,6 +143,13 @@ main { padding-bottom: calc(var(--nav-h) + var(--nav-gap) + 28px); }
 .items-search { flex: 1 1 110px; }
 /* 選ぶ画面（自分で組む・代用・アイテムを足す）の中の欄 */
 .search-box.in-form, .search-box.in-sheet { margin: 6px 0 8px; }
+/* アイテムを足す画面の「枠だけ足す」。名前（任意）と種類のボタン */
+.frame-open { display: block; margin: 2px 0 10px; font-size: 13px; font-weight: 700; color: var(--indigo); }
+.frame-add { margin: 4px 0 14px; padding: 12px 14px 14px; border-radius: 14px; background: #f6f7fa; }
+.frame-add .section-label { margin-top: 0; }
+.frame-name { width: 100%; margin: 6px 0 10px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--photo-radius); background: var(--ground); font-size: 16px; }
+.frame-categories { display: flex; flex-wrap: wrap; gap: 6px; }
+.frame-categories .btn { background: var(--ground); box-shadow: inset 0 0 0 1px var(--rule); }
 /* アイテムを足す画面の絞り込み。チェックを入れたものだけに絞る（何も入れなければ絞らない） */
 .check-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; padding: 0; border: 0; min-width: 0; }
 .check-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 9px; border-radius: 99px; background: #f1f3f7; font-size: 13px; color: var(--ink-2); cursor: pointer; user-select: none; transition: background 0.15s, color 0.15s; }
