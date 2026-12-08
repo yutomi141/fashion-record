@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isCalendarDate, jstDate } from "../../shared/dates";
-import { CATEGORIES, CATEGORY_LABEL, type ItemSummary, LIMITS, type LookDetail as LookDetailData, type LookWear, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
+import { CATEGORIES, CATEGORY_LABEL, type Category, type ItemSummary, LIMITS, type LookDetail as LookDetailData, type LookWear, SEASON_LABEL, type Slot, type WornPhoto } from "../../shared/domain";
 import { CropEditor } from "../components/CropEditor";
 import { GlassButton } from "../components/liquid-glass/glass-button";
 import { ItemName, ItemThumb, LookCover, Meter, OWN_FLIP_MS, StatusMessage, itemPlain, itemSpec } from "../components/parts";
@@ -271,6 +271,42 @@ function SubstitutePicker({
   );
 }
 
+type Ownership = "owned" | "wanted";
+const OWNERSHIPS: readonly Ownership[] = ["owned", "wanted"];
+const OWNERSHIP_LABEL: Record<Ownership, string> = { owned: "所有", wanted: "気になる" };
+
+// チェックを入れたものだけに絞る欄。何も入れていなければ絞らない
+function CheckFilters<T extends string>({
+  label,
+  options,
+  selected,
+  onChange,
+}: {
+  label: string;
+  options: { value: T; label: string }[];
+  selected: ReadonlySet<T>;
+  onChange: (next: ReadonlySet<T>) => void;
+}) {
+  if (options.length < 2) return null;
+  const toggle = (value: T) => {
+    const next = new Set(selected);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    onChange(next);
+  };
+  return (
+    <fieldset className="check-filters">
+      <legend className="visually-hidden">{label}</legend>
+      {options.map((option) => (
+        <label key={option.value} className="check-chip">
+          <input type="checkbox" checked={selected.has(option.value)} onChange={() => toggle(option.value)} />
+          <span>{option.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 // 登録済みのアイテムを、お手本としてコーデに足す。種類ごとに分けて、所有 → 気になるの順に並べる。
 // すでにお手本か代用として入っているアイテムは出さない。一覧に無い服は「服を登録して足す」から登録してそのまま足す
 function AddItemPicker({
@@ -291,8 +327,18 @@ function AddItemPicker({
   const { busy, error, run } = useBusy();
   const [query, setQuery] = useState("");
   const inLook = new Set(look.slots.flatMap((slot) => [slot.item.id, ...(slot.substitute ? [slot.substitute.id] : [])]));
+  // 絞り込み。どちらも何も選んでいなければすべてを出し、選んだものだけに絞る
+  const [ownerships, setOwnerships] = useState<ReadonlySet<Ownership>>(() => new Set());
+  const [categories, setCategories] = useState<ReadonlySet<Category>>(() => new Set());
   const addable = (candidates.data?.items ?? []).filter((item) => !inLook.has(item.id));
-  const others = addable.filter((item) => matchItem(item, query));
+  // 足せる服がある種類だけを選べるようにする
+  const presentCategories = CATEGORIES.filter((category) => addable.some((item) => item.category === category));
+  const others = addable.filter(
+    (item) =>
+      matchItem(item, query) &&
+      (ownerships.size === 0 || ownerships.has(item.owned ? "owned" : "wanted")) &&
+      (categories.size === 0 || categories.has(item.category)),
+  );
   const groups = CATEGORIES.map((category) => ({
     category,
     items: others.filter((item) => item.category === category).sort((a, b) => Number(b.owned) - Number(a.owned)),
@@ -321,11 +367,25 @@ function AddItemPicker({
       ) : null}
       {full ? <p className="field-note">アイテムは {LIMITS.itemsPerLook} 点までなので、これ以上は足せない。</p> : null}
       {candidates.data && addable.length > 0 ? (
-        <SearchBox value={query} onChange={setQuery} label="足す服を探す" placeholder="ブランド・名前・色で探す" className="in-sheet" />
+        <>
+          <SearchBox value={query} onChange={setQuery} label="足す服を探す" placeholder="ブランド・名前・色で探す" className="in-sheet" />
+          <CheckFilters
+            label="所有で絞る"
+            options={OWNERSHIPS.map((value) => ({ value, label: OWNERSHIP_LABEL[value] }))}
+            selected={ownerships}
+            onChange={setOwnerships}
+          />
+          <CheckFilters
+            label="種類で絞る"
+            options={presentCategories.map((value) => ({ value, label: CATEGORY_LABEL[value] }))}
+            selected={categories}
+            onChange={setCategories}
+          />
+        </>
       ) : null}
       {candidates.data ? (
         addable.length > 0 && groups.length === 0 ? (
-          <p className="field-note">「{query.trim()}」に合う服は見つからない</p>
+          <p className="field-note">{query.trim() ? `「${query.trim()}」に合う服は見つからない` : "選んだ条件に合う服は無い"}</p>
         ) : groups.length > 0 ? (
           groups.map((group) => (
             <div key={group.category}>
