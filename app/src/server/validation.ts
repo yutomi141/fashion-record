@@ -299,6 +299,10 @@ export type ParsedItemUpdate = z.output<typeof itemUpdateSchema>;
 export type ParsedNewItemInput = z.output<typeof newItemInputSchema>;
 
 export const ownedSchema = z.object({ owned: z.boolean({ error: "所有かどうかは true か false で指定する" }) });
+// アイテムをまとめる先（残すアイテム）
+export const mergeItemSchema = z.object({
+  intoItemId: z.string({ error: "まとめる先のアイテムを選ぶ" }).min(1, "まとめる先のアイテムを選ぶ").max(64, "まとめる先のアイテムを選ぶ"),
+});
 // コーデに足すアイテム
 export const lookItemSchema = z.object({ itemId: z.string({ error: "足すアイテムを選ぶ" }).min(1, "足すアイテムを選ぶ").max(64, "足すアイテムを選ぶ") });
 

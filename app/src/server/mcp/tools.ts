@@ -588,7 +588,7 @@ const listActivity = defineTool({
     "type は inbox_added（未整理の追加）・inbox_merged（2 枚をまとめた）・inbox_separated（分けた）・draft_saved（登録案の保存）・draft_confirmed（登録案の確定。作ったアイテムとコーデの ID を持つ）・" +
     "draft_discarded（登録案の破棄）・inbox_discarded（未整理の破棄）・item_created（アイテムを手で作成）・look_created（コーデを手で作成）・item_image_replaced（アイテムの画像の置き換え）・" +
     "discard_suggested（破棄の提案）・look_tags_changed（タグの変更）・look_cover_changed（コーデの表紙の範囲の変更。detail に前後の範囲）・" +
-    "substitute_suggested（代用の候補。detail に枠の ID）・wear_logged（着た記録）。" +
+    "substitute_suggested（代用の候補。detail に枠の ID）・wear_logged（着た記録）・item_merged（本人が同じ服の 2 件をまとめた。detail の from を消して into に付け替えた）。" +
     "actor は owner（本人）か agent（AI）。",
   schema: z.strictObject(
     {

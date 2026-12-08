@@ -288,6 +288,9 @@ export type OwnedResponse = { item: Item; clearedSubstitutes: number };
 // promotedSubstitutes は、お手本として入っていた枠のうち、代用をお手本に繰り上げて残した枠の数。
 // removedFromLooks は、お手本として入っていて（代用が無いため）外した枠の数
 export type DeleteItemResponse = { ok: true; clearedSubstitutes: number; promotedSubstitutes: number; removedFromLooks: number };
+// アイテムをまとめた結果。itemId は残したアイテム。
+// movedSlots: お手本か代用をまとめ先に付け替えた枠の数。removedDuplicateSlots: 同じコーデにまとめ先もあったので外した枠の数
+export type MergeItemResponse = { ok: true; itemId: string; movedSlots: number; removedDuplicateSlots: number };
 
 // 枠を「コーデから外す」前の確認。
 // deletesItem: 外すとアイテムも一緒に削除する（所有しておらず、ほかの枠でお手本にも代用にも使われていない）

@@ -518,7 +518,8 @@ img.cropped.contain { object-fit: contain; }
 .closet button[aria-pressed="true"] .check { background: var(--indigo) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat; }
 /* 選んでいるあいだは、下のタブの上に削除の帯を重ねる */
 .select-bar { position: fixed; left: 12px; right: 12px; bottom: var(--nav-gap); max-width: calc(430px - 24px); margin: 0 auto; z-index: 25; display: flex; align-items: center; gap: 12px; height: var(--nav-h); padding: 0 8px 0 18px; border-radius: 99px; background: var(--nav-bg); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 4px 18px rgba(22, 26, 34, 0.14); font-size: 13px; font-weight: 700; }
-.select-bar .btn { flex: 0 0 auto; width: auto; margin-left: auto; padding: 10px 24px; border-radius: 99px; }
+.select-bar .btn { flex: 0 0 auto; width: auto; margin-left: auto; padding: 10px 18px; border-radius: 99px; white-space: nowrap; }
+.select-bar .btn + .btn { margin-left: 0; }
 
 /* ── 未整理と登録案（第 5 段） ── */
 .page-note.counts { color: var(--ink-3); }

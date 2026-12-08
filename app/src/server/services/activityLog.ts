@@ -17,6 +17,7 @@ export const ACTIVITY_TYPES = [
   "look_cover_changed",
   "substitute_suggested",
   "wear_logged",
+  "item_merged",
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 // owner は本人（アプリの API）、agent は AI（MCP のツール）

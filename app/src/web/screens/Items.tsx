@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CATEGORIES, CATEGORY_LABEL, type Category, DEFAULT_OWNERSHIP_FILTER, type ItemSummary, OWNERSHIP_FILTERS, OWNERSHIP_FILTER_LABEL, type OwnershipFilter } from "../../shared/domain";
 import { GlassTabs } from "../components/liquid-glass/glass-tabs";
-import { ItemThumb, StatusMessage } from "../components/parts";
+import { ItemName, ItemThumb, StatusMessage, itemSpec } from "../components/parts";
 import { SearchBox } from "../components/SearchBox";
 import { Sheet } from "../components/Sheet";
 import { api } from "../lib/api";
@@ -75,6 +75,8 @@ export function Items() {
   const [adding, setAdding] = useState(false);
   // 複数選んで削除する状態。null なら普段の一覧
   const [selected, setSelected] = useState<Set<string> | null>(null);
+  // まとめるときに、残すアイテムを選ぶシートを開いている
+  const [merging, setMerging] = useState(false);
   // 言葉での絞り込み（ブランド・名前・色・細目・メモ）。所有の絞り込みと重ねて効く
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
@@ -124,6 +126,53 @@ export function Items() {
       // 断られたものだけを選んだまま残す
       setSelected(failedIds);
       window.alert(`${removed} 件削除した。次の ${failed.length} 件は削除できなかった。\n${failed.join("\n")}`);
+    });
+  };
+
+  const chosen = selected ? all.filter((item) => selected.has(item.id)) : [];
+
+  // まとめるのは同じ種類の 2 件以上だけ（代用は同じ種類の決まりのため）
+  const startMerge = () => {
+    if (chosen.length < 2) return;
+    const kinds = [...new Set(chosen.map((item) => CATEGORY_LABEL[item.category]))];
+    if (kinds.length > 1) {
+      window.alert(`種類の違うアイテムはまとめられない（${kinds.join("・")}）。同じ種類だけを選ぶ`);
+      return;
+    }
+    setMerging(true);
+  };
+
+  // keep を残し、ほかの選んだアイテムを 1 件ずつ keep にまとめる。断られたものは選んだまま残す
+  const mergeInto = (keep: ItemSummary) => {
+    const others = chosen.filter((item) => item.id !== keep.id);
+    if (others.length === 0) return;
+    // 同じ名前どうしをまとめることが多いので、名前を並べず、件数と残すアイテムの中身で伝える
+    const kept = [keep.brand, keep.name, keep.color, keep.owned ? "所有" : "気になる"].filter(Boolean).join("・");
+    const used = others.reduce((sum, item) => sum + item.lookCount, 0);
+    const usedNote = used > 0 ? `ほかの ${others.length} 件を使っていたコーデ（のべ ${used} 件）はこれに付け替わり、` : "";
+    if (!window.confirm(`残すのは「${kept}」。${usedNote}ほかの ${others.length} 件は消える。元に戻せない。よい？`)) return;
+    void run(async () => {
+      const failed: string[] = [];
+      const failedIds = new Set<string>();
+      let merged = 0;
+      for (const item of others) {
+        try {
+          await api.mergeItem(item.id, keep.id);
+          merged += 1;
+        } catch (e) {
+          failedIds.add(item.id);
+          failed.push(`「${item.name}」${e instanceof Error ? `：${e.message}` : ""}`);
+        }
+      }
+      notifyDataChanged();
+      setMerging(false);
+      if (failed.length === 0) {
+        showToast(`${merged} 件を「${keep.name}」にまとめた`);
+        setSelected(null);
+        return;
+      }
+      setSelected(new Set([keep.id, ...failedIds]));
+      window.alert(`${merged} 件をまとめた。次の ${failed.length} 件はまとめられなかった。\n${failed.join("\n")}`);
     });
   };
 
@@ -219,12 +268,33 @@ export function Items() {
       {selected ? (
         <div className="select-bar" role="toolbar" aria-label="選んだアイテム">
           <span>{selected.size} 件を選んでいる</span>
+          <button type="button" className="btn" onClick={startMerge} disabled={busy || selected.size < 2}>
+            まとめる
+          </button>
           <button type="button" className="btn danger-solid" onClick={removeSelected} disabled={busy || selected.size === 0}>
-            {busy ? "削除しています" : "削除"}
+            {busy && !merging ? "削除しています" : "削除"}
           </button>
         </div>
       ) : null}
       <ItemSheet itemId={openItem} onClose={() => setOpenItem(null)} />
+      <Sheet open={merging} onClose={() => setMerging(false)} label="アイテムをまとめる">
+        <h2>まとめる</h2>
+        <p className="lead">同じ服を 2 件以上登録してしまったときに使う。残すアイテムを選ぶと、ほかのアイテムを使っていたコーデや着た記録はそれに付け替わり、ほかのアイテムは消える。</p>
+        {chosen.map((item) => (
+          <button type="button" className="pick" key={item.id} onClick={() => mergeInto(item)} disabled={busy}>
+            <ItemThumb item={item} />
+            <span>
+              <span className="item-name">
+                <ItemName item={item} />
+              </span>
+              <span className="item-spec">
+                {[item.owned ? "所有" : "気になる", `${item.lookCount}コーデ`, itemSpec(item)].filter(Boolean).join("・")}
+              </span>
+            </span>
+          </button>
+        ))}
+        {busy ? <p className="field-note">まとめています</p> : null}
+      </Sheet>
       <Sheet open={adding} onClose={() => setAdding(false)} label="アイテムを追加">
         <ItemForm mode={{ kind: "create" }} onCancel={() => setAdding(false)} onDone={() => setAdding(false)} />
       </Sheet>

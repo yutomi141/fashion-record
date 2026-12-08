@@ -253,6 +253,77 @@ export class ItemService {
     }
   }
 
+  // source を target にまとめる（同じ服を 2 件登録してしまったときに使う）。target の内容（名前・写真・所有など）はそのまま残す。
+  // - お手本の枠は target に付け替える。同じコーデに target の枠もあれば、source の枠は外す（同じ服の枠が 2 つにならないように）
+  // - 代用・代用の候補・着た記録・書きかけの登録案の source も target に付け替える
+  // - 付け替えで崩れた決まり（お手本と代用が同じ、所有のお手本に代用、所有していない代用など）は、所有の切り替えと同じように直す
+  // すべて 1 回の batch で行い、途中で失敗したら何も変えない。最後に source を消し、source が持ち主の写真も消す
+  async merge(sourceId: string, targetId: string): Promise<{ itemId: string; movedSlots: number; removedDuplicateSlots: number }> {
+    if (sourceId === targetId) throw new AppError(400, "同じアイテムどうしはまとめられない");
+    const { results } = await this.db
+      .prepare("SELECT id, category, image_key FROM items WHERE id IN (?1, ?2)")
+      .bind(sourceId, targetId)
+      .all<{ id: string; category: string; image_key: string | null }>();
+    const source = results.find((row) => row.id === sourceId);
+    const target = results.find((row) => row.id === targetId);
+    if (!source || !target) throw notFound("アイテム");
+    if (source.category !== target.category) throw new AppError(400, "種類の違うアイテムはまとめられない");
+
+    const targetOwned = "(SELECT owned FROM items WHERE id = ?2) = 1";
+    const statements = [
+      // 書きかけの登録案は、AI が古い内容を上書きしないよう、付け替える前に未整理の更新番号を進める
+      this.db
+        .prepare("UPDATE inbox SET version = version + 1 WHERE id IN (SELECT inbox_id FROM drafts WHERE status = 'open' AND instr(payload, ?1) > 0)")
+        .bind(sourceId),
+      this.db
+        .prepare(
+          `UPDATE drafts SET payload = replace(payload, ?1, ?2), edited_by_owner = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE status = 'open' AND instr(payload, ?1) > 0`,
+        )
+        .bind(sourceId, targetId),
+      this.db
+        .prepare("DELETE FROM slots WHERE item_id = ?1 AND EXISTS (SELECT 1 FROM slots o WHERE o.look_id = slots.look_id AND o.item_id = ?2)")
+        .bind(sourceId, targetId),
+      this.db.prepare("UPDATE slots SET item_id = ?2 WHERE item_id = ?1").bind(sourceId, targetId),
+      this.db.prepare("UPDATE slots SET substitute_item_id = ?2 WHERE substitute_item_id = ?1").bind(sourceId, targetId),
+      this.db.prepare("UPDATE slots SET suggested_substitute_id = ?2 WHERE suggested_substitute_id = ?1").bind(sourceId, targetId),
+      // お手本と代用が同じになった枠は、代用を外す
+      this.db.prepare("UPDATE slots SET substitute_item_id = NULL WHERE item_id = ?1 AND substitute_item_id = ?1").bind(targetId),
+      // お手本が所有なら、代用と「手持ちのどれか」は要らない。代用は所有しているものだけ
+      this.db
+        .prepare(`UPDATE slots SET substitute_item_id = NULL, any_owned = 0 WHERE item_id = ?2 AND ${targetOwned} AND (substitute_item_id IS NOT NULL OR any_owned = 1)`)
+        .bind(sourceId, targetId),
+      this.db.prepare(`UPDATE slots SET substitute_item_id = NULL WHERE substitute_item_id = ?2 AND NOT ${targetOwned}`).bind(sourceId, targetId),
+      // 代用の候補は、所有していないお手本の枠に、代用の無いときだけ、お手本とは別の所有のアイテムで付く
+      this.db
+        .prepare(
+          `UPDATE slots SET ${NO_SUGGESTION}
+           WHERE suggested_substitute_id IS NOT NULL AND (item_id = ?2 OR suggested_substitute_id = ?2)
+             AND (suggested_substitute_id = item_id OR substitute_item_id IS NOT NULL
+                  OR (SELECT owned FROM items WHERE id = slots.item_id) = 1
+                  OR (SELECT owned FROM items WHERE id = slots.suggested_substitute_id) = 0)`,
+        )
+        .bind(sourceId, targetId),
+      this.db.prepare("INSERT OR IGNORE INTO wear_items (wear_id, item_id) SELECT wear_id, ?2 FROM wear_items WHERE item_id = ?1").bind(sourceId, targetId),
+      this.db.prepare("DELETE FROM wear_items WHERE item_id = ?1").bind(sourceId),
+      activityStatement(this.db, { type: "item_merged", actor: "owner", itemIds: [targetId, sourceId], detail: { from: sourceId, into: targetId } }),
+      this.db.prepare("DELETE FROM items WHERE id = ?1").bind(sourceId),
+    ];
+    try {
+      const done = await this.db.batch(statements);
+      await this.removeUnusedImage(source.image_key);
+      return {
+        itemId: targetId,
+        movedSlots: (done[3]?.meta.changes ?? 0) + (done[4]?.meta.changes ?? 0),
+        removedDuplicateSlots: done[2]?.meta.changes ?? 0,
+      };
+    } catch (e) {
+      // 確かめた後に、ほかの操作で source が新しく使われた（外部キーの違反）
+      if (isForeignKeyError(e)) throw new AppError(409, "アイテムの状態が変わったため、まとめられなかった。開き直してから、もう一度試す");
+      throw e;
+    }
+  }
+
   // このアイテムだけでできているコーデがあれば、その名前を出して拒否する。代用を繰り上げて残る枠があれば空にはならない
   private async assertNoLookEmptied(id: string): Promise<void> {
     const { results } = await this.db

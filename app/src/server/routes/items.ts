@@ -1,10 +1,10 @@
 import { Hono } from "hono";
-import { CATEGORIES, type DeleteItemResponse, type ItemsResponse, type OkResponse, OWNERSHIP_FILTERS } from "../../shared/domain";
+import { CATEGORIES, type DeleteItemResponse, type ItemsResponse, type MergeItemResponse, type OkResponse, OWNERSHIP_FILTERS } from "../../shared/domain";
 import { notFound } from "../errors";
 import { parseQuery, readForm, readJson } from "../http";
 import { ItemQueries } from "../queries/itemQueries";
 import { ItemService } from "../services/itemService";
-import { itemUpdateSchema, newItemInputSchema, ownedSchema, parseWith, rectSchema } from "../validation";
+import { itemUpdateSchema, mergeItemSchema, newItemInputSchema, ownedSchema, parseWith, rectSchema } from "../validation";
 
 // アイテムの API（/api/items）
 export const itemRoutes = new Hono<{ Bindings: Env }>();
@@ -43,6 +43,13 @@ itemRoutes.put("/:id/owned", async (c) => {
 itemRoutes.delete("/:id", async (c) => {
   const { clearedSubstitutes, promotedSubstitutes, removedFromLooks } = await new ItemService(c.env.DB, c.env.IMAGES).delete(c.req.param("id"));
   return c.json({ ok: true, clearedSubstitutes, promotedSubstitutes, removedFromLooks } satisfies DeleteItemResponse);
+});
+
+// まとめる。このアイテムを使っていたコーデの枠・代用・着た記録・書きかけの登録案を、まとめる先に付け替えてから、このアイテムを削除する
+itemRoutes.post("/:id/merge", async (c) => {
+  const { intoItemId } = parseWith(mergeItemSchema, await readJson(c.req.raw));
+  const result = await new ItemService(c.env.DB, c.env.IMAGES).merge(c.req.param("id"), intoItemId);
+  return c.json({ ok: true, ...result } satisfies MergeItemResponse);
 });
 
 // 写真（multipart の image）。PNG の透明の背景は保ったまま保存する。置き換えると切り抜き範囲は外れる
